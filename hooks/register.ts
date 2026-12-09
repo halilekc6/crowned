@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { countLive, readControl, writeControl } from './control'
 import { helperRelPath } from './helper-path'
+import { band } from './ui'
 
 // crowned: Discord Rich Presence voor Claude Code.
 // De mod heeft geen sockets, dus hij schrijft zijn status naar een bestand in de datamap
@@ -69,7 +70,6 @@ export const register: Register = (on, options) => {
   let ended = false
   let beat: { cancel: () => void } | undefined
   let dataDir: string | undefined
-  let paused = false
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -83,8 +83,8 @@ export const register: Register = (on, options) => {
     dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
     if (!dataDir) return started
     // De pauze blijft bewaard over sessies heen: lees hem uit $.store en geef hem aan de helper.
-    paused = (await $.store.get('paused').catch(() => undefined)) === true
-    await writeControl($, dataDir, paused)
+    const storedPause = (await $.store.get('paused').catch(() => undefined)) === true
+    await writeControl($, dataDir, storedPause)
     await $.command
       .register({ name: 'presence', description: 'Pause or resume Discord presence', argumentHint: 'on|off|status' })
       .catch(() => {})
@@ -95,22 +95,37 @@ export const register: Register = (on, options) => {
     await setStatus($, statusPath, startedAt, current)
 
     // Hartslag: een bestand ouder dan 60 s telt voor de helper als een gestorven sessie.
-    beat = $.clock.every(HEARTBEAT_MS, () => void setStatus($, statusPath, startedAt, current))
+    // Dezelfde tik leest control.json: een pauze uit een andere sessie wordt zo ook hier zichtbaar.
+    const dir = dataDir
+    beat = $.clock.every(HEARTBEAT_MS, async () => {
+      await setStatus($, statusPath, startedAt, current)
+      $.ui.invalidate('ui.render') // de band leest control.json zelf opnieuw
+    })
     // Bewust niet awaiten: de lus draait door na deze hook.
-    void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended)
+    void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended).catch(() => {}) // afgebroken bij unload
     return started
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'presence' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'on' || arg === 'off') {
-      paused = arg === 'off'
-      await savePause($, dataDir, paused)
+      await savePause($, dataDir, arg === 'off')
     } else if (arg !== 'status' && arg !== '') return { text: 'Usage: /presence on | off | status' }
     const live = dataDir ? await countLive($, dataDir) : 0
-    const state = paused ? 'paused' : 'live'
+    const state = dataDir && (await readControl($, dataDir)) === true ? 'paused' : 'live'
     return { text: `crowned: Discord presence is ${state} (${live} active session${live === 1 ? '' : 's'})` }
   })
+
+  // De band: alleen tekenen als er een helper is (datamap bekend), en niet over een enquête heen.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (!dataDir || e.props.hasSurvey) return next(e)
+    const dir = dataDir
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const isPaused = (await readControl($, dir)) === true
+    return band({ Box, Text, Button }, isPaused, async () => {
+      await savePause($, dir, (await readControl($, dir)) !== true)
+    })
+  }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
     current = 'Thinking'
