@@ -60,6 +60,8 @@ pub struct FakeDiscord {
     current: Arc<Mutex<Option<UnixStream>>>,
     /// Stuur vóór elk SET_ACTIVITY-antwoord eerst een PING (zoals Discord soms doet).
     pub ping_before_reply: Arc<AtomicBool>,
+    /// Antwoord op SET_ACTIVITY met een Discord-fout (evt ERROR, code 4000).
+    pub error_reply: Arc<AtomicBool>,
 }
 
 impl FakeDiscord {
@@ -71,16 +73,19 @@ impl FakeDiscord {
         let cur = current.clone();
         let ping_before_reply = Arc::new(AtomicBool::new(false));
         let pbr = ping_before_reply.clone();
+        let error_reply = Arc::new(AtomicBool::new(false));
+        let err = error_reply.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
                 *cur.lock().unwrap() = Some(stream.try_clone().unwrap());
                 let tx = tx.clone();
                 let pbr = pbr.clone();
-                thread::spawn(move || serve(stream, tx, pbr));
+                let err = err.clone();
+                thread::spawn(move || serve(stream, tx, pbr, err));
             }
         });
-        FakeDiscord { dir, events: rx, current, ping_before_reply }
+        FakeDiscord { dir, events: rx, current, ping_before_reply, error_reply }
     }
 
     /// Wacht op het eerste event dat aan `pred` voldoet; andere events worden overgeslagen.
@@ -134,7 +139,7 @@ impl FakeDiscord {
     }
 }
 
-fn serve(mut s: UnixStream, tx: Sender<Event>, ping_before_reply: Arc<AtomicBool>) {
+fn serve(mut s: UnixStream, tx: Sender<Event>, ping_before_reply: Arc<AtomicBool>, error_reply: Arc<AtomicBool>) {
     while let Ok((op, body)) = read_frame(&mut s) {
         let text = String::from_utf8_lossy(&body).into_owned();
         let _ = tx.send(Event::Raw(text));
@@ -150,7 +155,12 @@ fn serve(mut s: UnixStream, tx: Sender<Event>, ping_before_reply: Arc<AtomicBool
                 if ping_before_reply.load(Ordering::SeqCst) {
                     let _ = write_frame(&mut s, OP_PING, &json!({ "between": true }));
                 }
-                let reply = json!({ "cmd": v["cmd"], "evt": null, "nonce": v["nonce"], "data": v["args"]["activity"] });
+                let reply = if error_reply.load(Ordering::SeqCst) {
+                    json!({ "cmd": v["cmd"], "evt": "ERROR", "nonce": v["nonce"],
+                            "data": { "code": 4000, "message": "secret detail testuser" } })
+                } else {
+                    json!({ "cmd": v["cmd"], "evt": null, "nonce": v["nonce"], "data": v["args"]["activity"] })
+                };
                 let _ = write_frame(&mut s, OP_FRAME, &reply);
             }
             OP_PONG => {

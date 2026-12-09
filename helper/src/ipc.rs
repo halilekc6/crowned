@@ -5,6 +5,11 @@ use std::io::{self, Cursor, Read};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+/// Reden voor in de log: alleen het soort fout, nooit inhoud of paden.
+pub fn reason(e: &io::Error) -> String {
+    format!("{:?}", e.kind())
+}
+
 pub struct Conn {
     sock: UnixStream,
 }
@@ -28,7 +33,7 @@ impl Conn {
                     eprintln!("verbonden");
                     return Some(conn);
                 }
-                Err(e) => eprintln!("handshake op {path} faalde: {e}"),
+                Err(e) => eprintln!("verbinding verloren (handshake {})", reason(&e)),
             }
         }
         None
@@ -55,7 +60,7 @@ impl Conn {
                     self.send(OP_PONG, &pong)?;
                 }
                 OP_CLOSE => {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Discord stuurde CLOSE"));
+                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "CLOSE"));
                 }
                 frame::OP_FRAME => {
                     let reply: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -82,20 +87,26 @@ impl Conn {
         match peeked {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => true, // niets klaar: leeft
             Ok(0) => {
-                eprintln!("verbinding verloren: Discord sloot de socket (EOF)");
+                eprintln!("verbinding verloren (EOF)");
                 false
             }
             Err(e) => {
-                eprintln!("verbinding verloren: {e}");
+                eprintln!("verbinding verloren ({})", reason(&e));
                 false
             }
             Ok(_) => {
                 // Een frame staat klaar: de eerste byte hebben we al, lees de rest.
                 let read = frame::read_frame(&mut Cursor::new(first).chain(&mut self.sock));
-                let Ok((op, body)) = read else { return false };
+                let (op, body) = match read {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("verbinding verloren ({})", reason(&e));
+                        return false;
+                    }
+                };
                 match op {
                     OP_CLOSE => {
-                        eprintln!("verbinding verloren: Discord stuurde CLOSE");
+                        eprintln!("verbinding verloren (CLOSE)");
                         false
                     }
                     OP_PING => {
@@ -103,7 +114,7 @@ impl Conn {
                         self.send(OP_PONG, &pong).is_ok()
                     }
                     _ => {
-                        eprintln!("onverwacht frame genegeerd (op {op})");
+                        eprintln!("onverwacht frame (op {op})");
                         true
                     }
                 }

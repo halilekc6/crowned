@@ -12,7 +12,7 @@ use std::{env, fs, process, thread};
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() != 5 {
-        eprintln!("gebruik: {} <client_id> <status.json> <image_key|\"\"> <github_url|\"\">", args[0]);
+        eprintln!("gebruik: crowned-helper <client_id> <status.json> <image_key> <genegeerd>");
         process::exit(2);
     }
     let (client_id, status_path) = (&args[1], &args[2]);
@@ -26,9 +26,8 @@ fn main() {
     let mut nonce: u64 = 0;
 
     loop {
-        // Ouder (Claude Code) weg? Dan zijn we wees geworden: stoppen.
+        // Ouder (Claude Code) weg? Dan zijn we wees geworden: stil stoppen.
         if std::os::unix::process::parent_id() == 1 {
-            eprintln!("ouderproces is weg, stop");
             return;
         }
 
@@ -43,7 +42,7 @@ fn main() {
             conn = Conn::connect(client_id);
             last_sent.clear(); // na herverbinden status opnieuw sturen
             if conn.is_none() {
-                eprintln!("Discord niet gevonden, opnieuw over 5 s");
+                // Discord draait niet: stil opnieuw proberen.
                 thread::sleep(Duration::from_secs(5));
                 continue;
             }
@@ -54,7 +53,7 @@ fn main() {
             let status: Value = serde_json::from_str(&current).unwrap_or(json!({}));
             let details = status["details"].as_str().unwrap_or("");
             let Some(activity) = presence::build_activity(details, start_ms, image_key) else {
-                eprintln!("onbekende status genegeerd");
+                // Buiten de whitelist: stil negeren.
                 last_sent = current;
                 thread::sleep(Duration::from_secs(1));
                 continue;
@@ -68,11 +67,16 @@ fn main() {
             let c = conn.as_mut().unwrap();
             match c.request(&payload) {
                 Ok(reply) => {
-                    eprintln!("SET_ACTIVITY ok: {reply}");
+                    // Nooit het antwoord zelf loggen: alleen ok, of de foutcode.
+                    if reply["evt"] == "ERROR" {
+                        eprintln!("SET_ACTIVITY fout {}", reply["data"]["code"].as_u64().unwrap_or(0));
+                    } else {
+                        eprintln!("SET_ACTIVITY ok");
+                    }
                     last_sent = current;
                 }
                 Err(e) => {
-                    eprintln!("verbinding verloren: {e}");
+                    eprintln!("verbinding verloren ({})", ipc::reason(&e));
                     conn = None;
                     continue;
                 }
