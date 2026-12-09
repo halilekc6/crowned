@@ -1,0 +1,25 @@
+{
+  "name": "discord-presence",
+  "version": "0.1.0",
+  "description": "Spike: toont de status van Claude Code als Discord Rich Presence via een Rust-helper",
+  "userConfig": {
+    "discord_client_id": {
+      "type": "string",
+      "title": "Discord Application ID",
+      "description": "De Application ID uit het Discord Developer Portal",
+      "required": true
+    },
+    "large_image_key": {
+      "type": "string",
+      "title": "Asset key van de grote afbeelding",
+      "description": "Naam van de asset die je uploadde onder Rich Presence > Art Assets; leeg = geen afbeelding",
+      "default": ""
+    },
+    "github_url": {
+      "type": "string",
+      "title": "GitHub-link voor de knop",
+      "description": "https-link naar de repo; leeg = geen knop",
+      "default": ""
+    }
+  }
+}
