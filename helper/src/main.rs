@@ -17,7 +17,8 @@ fn main() {
         process::exit(2);
     }
     let (client_id, status_path) = (&args[1], &args[2]);
-    let (image_key, github_url) = (args[3].trim(), args[4].trim());
+    // args[4] (github_url) wordt genegeerd: de knop staat vast in presence.rs. Weg in T2.3.
+    let image_key = args[3].trim();
     let pid = process::id();
     let start_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
 
@@ -53,7 +54,7 @@ fn main() {
         if !current.is_empty() && current != last_sent {
             let status: Value = serde_json::from_str(&current).unwrap_or(json!({}));
             let details = status["details"].as_str().unwrap_or("");
-            let Some(activity) = presence::build_activity(details, start_ms, image_key, github_url) else {
+            let Some(activity) = presence::build_activity(details, start_ms, image_key) else {
                 eprintln!("onbekende status genegeerd");
                 last_sent = current;
                 thread::sleep(Duration::from_secs(1));
