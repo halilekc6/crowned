@@ -1,25 +1,19 @@
 {
-  "name": "discord-presence",
+  "name": "crowned",
   "version": "0.1.0",
-  "description": "Spike: toont de status van Claude Code als Discord Rich Presence via een Rust-helper",
+  "description": "Discord Rich Presence voor Claude Code. Private by design: Discord ziet alleen vaste teksten.",
   "userConfig": {
     "discord_client_id": {
       "type": "string",
       "title": "Discord Application ID",
-      "description": "De Application ID uit het Discord Developer Portal",
-      "required": true
+      "description": "Standaard: de app van crowned. Wie een eigen ID instelt, gebruikt zijn eigen asset-key.",
+      "default": "1580176540438765642"
     },
     "large_image_key": {
       "type": "string",
       "title": "Asset key van de grote afbeelding",
-      "description": "Naam van de asset die je uploadde onder Rich Presence > Art Assets; leeg = geen afbeelding",
-      "default": ""
-    },
-    "github_url": {
-      "type": "string",
-      "title": "GitHub-link voor de knop",
-      "description": "https-link naar de repo; leeg = geen knop",
-      "default": ""
+      "description": "Naam van de afbeelding in het Developer Portal van de gebruikte app",
+      "default": "mascot_pixel"
     }
   }
 }

@@ -1,0 +1,13 @@
+{
+  "name": "crowned",
+  "owner": {
+    "name": "Halil"
+  },
+  "plugins": [
+    {
+      "name": "crowned",
+      "source": "./",
+      "description": "Discord Rich Presence voor Claude Code. Private by design."
+    }
+  ]
+}

@@ -1,69 +1,113 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// Spike. $.process.spawn kan stdin maar één keer vullen (daarna wordt het gesloten),
-// dus de mod schrijft de status naar een bestand dat de Rust-helper elke seconde leest.
+// crowned: Discord Rich Presence voor Claude Code.
+// De mod heeft geen sockets, dus hij schrijft zijn status naar een bestand in de datamap
+// van de plugin; een kleine helper (dist/) leest dat en praat met Discord.
+// Elke sessie heeft een eigen bestand, zodat meerdere sessies tegelijk kunnen draaien.
 
 // PRIVACY: alleen deze vier vaste teksten mogen ooit naar de helper.
 // Nooit toolnamen, argumenten, bestandsnamen, projectnamen of prompttekst.
 type Details = 'Session started' | 'Thinking' | 'Working' | 'Waiting for you'
 
-// Schrijft de status als JSON; een fout hier mag Claude Code nooit blokkeren.
-async function setStatus($: EngineInterface, path: string | undefined, details: Details) {
+const HEARTBEAT_MS = 15_000
+
+// Schrijft de status; een fout hier mag Claude Code nooit blokkeren.
+async function setStatus($: EngineInterface, path: string | undefined, startedAt: number, details: Details) {
   if (!path) return
-  const body = JSON.stringify({ details })
   try {
-    await $.fs.write(path, body)
+    await $.fs.write(path, JSON.stringify({ details, startedAt }))
   } catch (err) {
-    $.ui.log(`discord-presence: status schrijven faalde: ${err}`, { to: 'debug' })
+    $.ui.log(`crowned: status schrijven faalde: ${err}`, { to: 'debug' })
   }
 }
 
-// Start de helper; de lus houdt het kindproces in leven tot de mod ontladen wordt.
-async function runHelper($: EngineInterface, bin: string, argv: string[]) {
-  try {
-    const child = $.process.spawn({ argv: [bin, ...argv] })
-    for await (const { text } of child) $.ui.log(`helper: ${text.trimEnd()}`, { to: 'debug' })
-    $.ui.log('discord-presence: helper is gestopt', { to: 'debug' })
-  } catch (err) {
-    $.ui.toast(`discord-presence: helper starten faalde (${err}). Is hij gebouwd?`)
+// Alleen macOS op Apple Silicon heeft in v1 een helper.
+async function pickHelper($: EngineInterface): Promise<string | undefined> {
+  const info = await $.session.info()
+  if (info.platform !== 'macos') return undefined
+  const arch = (await $.process.run(['uname', '-m'])).stdout.trim()
+  if (arch !== 'arm64') return undefined
+  return `${$.plugin.root}/dist/darwin-arm64/crowned-helper`
+}
+
+// Houdt de helper in leven. De lus is het leven van het kindproces: eindigt hij, dan stopt de helper.
+// Exitcode 3 = er draait al een helper (van een andere sessie); probeer later opnieuw.
+async function superviseHelper($: EngineInterface, bin: string, argv: string[], isEnded: () => boolean) {
+  while (!isEnded()) {
+    let code: number | null = null
+    try {
+      const child = $.process.spawn({ argv: [bin, ...argv] })
+      for await (const { text } of child) $.ui.log(`helper: ${text.trimEnd()}`, { to: 'debug' })
+      code = (await child.result).code
+    } catch (err) {
+      $.ui.toast('crowned: de helper kon niet starten')
+      $.ui.log(`crowned: spawn faalde: ${err}`, { to: 'debug' })
+      return
+    }
+    if (isEnded()) return
+    await $.clock.sleep(code === 3 ? 5_000 : code === 0 ? 2_000 : 30_000)
   }
 }
 
 export const register: Register = (on, options) => {
   const clientId = String(options.discord_client_id ?? '')
   const imageKey = String(options.large_image_key ?? '')
-  const githubUrl = String(options.github_url ?? '')
-  let statusPath: string | undefined // gewone module-variabele: start opnieuw bij elke reload
+  let statusPath: string | undefined // gewone module-variabelen: starten opnieuw bij elke reload
+  let startedAt = 0
+  let current: Details = 'Session started'
+  let ended = false
+  let beat: { cancel: () => void } | undefined
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    if (!clientId) {
-      $.ui.toast('discord-presence: geen Discord Application ID ingesteld')
+    const bin = await pickHelper($)
+    if (!bin) {
+      $.ui.toast('crowned: geen helper voor dit platform')
       return started
     }
-    const env = await $.process.hookEnv()
-    statusPath = `${env.CLAUDE_PLUGIN_DATA}/status.json`
-    await setStatus($, statusPath, 'Session started')
+    if (!clientId) return started
 
-    const bin = `${$.plugin.root}/helper/target/release/discord-presence-helper`
-    // Lege strings betekenen "weglaten"; de helper krijgt altijd 4 argumenten.
-    void runHelper($, bin, [clientId, statusPath, imageKey, githubUrl]) // bewust niet awaiten
+    const dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
+    if (!dataDir) return started
+    const id = (await $.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
+    statusPath = `${dataDir}/session-${id}.json`
+    startedAt = await $.clock.now()
+    current = 'Session started'
+    await setStatus($, statusPath, startedAt, current)
+
+    // Hartslag: een bestand ouder dan 60 s telt voor de helper als een gestorven sessie.
+    beat = $.clock.every(HEARTBEAT_MS, () => void setStatus($, statusPath, startedAt, current))
+    // Bewust niet awaiten: de lus draait door na deze hook.
+    void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended)
     return started
-  })
+  }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
-    await setStatus($, statusPath, 'Thinking')
+    current = 'Thinking'
+    await setStatus($, statusPath, startedAt, current)
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
-    await setStatus($, statusPath, 'Working') // elke tool, ook Bash/Read/MCP: e wordt niet gelezen
+    current = 'Working'
+    await setStatus($, statusPath, startedAt, current) // elke tool, ook Bash/Read/MCP: e wordt niet gelezen
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    await setStatus($, statusPath, 'Waiting for you')
+    current = 'Waiting for you'
+    await setStatus($, statusPath, startedAt, current)
     return done
-  })
+  }).catch(($, e, next) => next(e))
+
+  on('session.end', async ($, e, next) => {
+    // Na een /clear loopt de sessie door: dan niets doen.
+    if (e.reason !== 'clear') {
+      ended = true
+      beat?.cancel()
+      if (statusPath) await $.fs.remove(statusPath).catch(() => {})
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
 }
