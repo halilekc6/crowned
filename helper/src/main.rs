@@ -4,7 +4,6 @@ mod frame;
 mod ipc;
 mod presence;
 
-use frame::OP_FRAME;
 use ipc::Conn;
 use serde_json::{json, Value};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -67,9 +66,9 @@ fn main() {
                 "nonce": format!("{pid}-{nonce}")
             });
             let c = conn.as_mut().unwrap();
-            match c.send(OP_FRAME, &payload).and_then(|_| c.recv()) {
-                Ok((_, reply)) => {
-                    eprintln!("SET_ACTIVITY ok: {}", String::from_utf8_lossy(&reply));
+            match c.request(&payload) {
+                Ok(reply) => {
+                    eprintln!("SET_ACTIVITY ok: {reply}");
                     last_sent = current;
                 }
                 Err(e) => {

@@ -42,6 +42,32 @@ impl Conn {
         frame::read_frame(&mut self.sock)
     }
 
+    /// Stuurt een verzoek en wacht op het antwoord met dezelfde `nonce`.
+    /// Een PING ertussen krijgt een PONG; CLOSE betekent dat de verbinding weg is.
+    pub fn request(&mut self, payload: &Value) -> io::Result<Value> {
+        let nonce = payload["nonce"].clone();
+        self.send(frame::OP_FRAME, payload)?;
+        loop {
+            let (op, body) = self.recv()?;
+            match op {
+                OP_PING => {
+                    let pong = serde_json::from_slice(&body).unwrap_or(json!({}));
+                    self.send(OP_PONG, &pong)?;
+                }
+                OP_CLOSE => {
+                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Discord stuurde CLOSE"));
+                }
+                frame::OP_FRAME => {
+                    let reply: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    if reply["nonce"] == nonce {
+                        return Ok(reply);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Leeft de verbinding nog? Kijkt zonder te wachten of Discord iets stuurde.
     /// EOF of CLOSE = weg; PING wordt met PONG beantwoord. Inhoud wordt nooit gelogd.
     pub fn alive(&mut self) -> bool {
