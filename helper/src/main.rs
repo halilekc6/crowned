@@ -18,6 +18,14 @@ use std::{env, process, thread};
 /// Zonder levende sessie stopt de helper hierna (Discord wist dan de status).
 const DEFAULT_IDLE_MS: u64 = 10_000;
 
+/// `control.json` = {"paused":true|false}. Ontbreekt of kapot: niet gepauzeerd.
+fn is_paused(data_dir: &Path) -> bool {
+    std::fs::read(data_dir.join("control.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .map_or(false, |v| v["paused"] == true)
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() != 4 {
@@ -66,6 +74,15 @@ fn main() {
             continue;
         };
         idle_since = Instant::now();
+
+        // Pauze = verbinding sluiten; Discord wist de status meteen. Bij hervatten
+        // verbindt de lus hieronder opnieuw en zet hij de samengevoegde status.
+        if is_paused(data_dir) {
+            conn = None;
+            last_sent.clear();
+            thread::sleep(Duration::from_secs(1));
+            continue;
+        }
 
         if conn.is_none() {
             conn = Conn::connect(client_id);

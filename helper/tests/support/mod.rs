@@ -22,6 +22,8 @@ pub enum Event {
     Handshake(Value),
     Activity(Value),
     Pong(Value),
+    /// De helper heeft de verbinding gesloten (EOF aan onze kant).
+    Closed,
     /// Elk ruw frame dat binnenkwam, als tekst (voor privacy-checks).
     Raw(String),
 }
@@ -148,6 +150,11 @@ impl FakeDiscord {
         f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs)).unwrap();
     }
 
+    /// Schrijft `control.json` zoals de mod dat doet.
+    pub fn write_control(&self, paused: bool) {
+        fs::write(self.dir.join("control.json"), json!({ "paused": paused }).to_string()).unwrap();
+    }
+
     /// Eén sessie met vaste starttijd.
     pub fn write_status(&self, details: &str) {
         self.write_session("main", details, 1000);
@@ -184,6 +191,7 @@ fn serve(mut s: UnixStream, tx: Sender<Event>, ping_before_reply: Arc<AtomicBool
             _ => {}
         }
     }
+    let _ = tx.send(Event::Closed);
 }
 
 /// De helper als kindproces; wordt gestopt zodra de waarde verdwijnt (Drop).
