@@ -1,0 +1,87 @@
+//! Verbinding met de lokale Discord-client (Unix-socket).
+use crate::frame::{self, OP_CLOSE, OP_HANDSHAKE, OP_PING, OP_PONG};
+use serde_json::{json, Value};
+use std::io::{self, Cursor, Read};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+pub struct Conn {
+    sock: UnixStream,
+}
+
+impl Conn {
+    /// Probeert $TMPDIR/discord-ipc-0 t.e.m. 9 en doet de handshake.
+    pub fn connect(client_id: &str) -> Option<Conn> {
+        let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+        let tmp = tmp.trim_end_matches('/');
+        for i in 0..10 {
+            let path = format!("{tmp}/discord-ipc-{i}");
+            let Ok(sock) = UnixStream::connect(&path) else { continue };
+            sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut conn = Conn { sock };
+            if conn.send(OP_HANDSHAKE, &json!({ "v": 1, "client_id": client_id })).is_err() {
+                continue;
+            }
+            match conn.recv() {
+                // Het antwoord bevat Discord-gebruikersinfo: bewust niet loggen.
+                Ok(_) => {
+                    eprintln!("verbonden");
+                    return Some(conn);
+                }
+                Err(e) => eprintln!("handshake op {path} faalde: {e}"),
+            }
+        }
+        None
+    }
+
+    pub fn send(&mut self, op: u32, payload: &Value) -> io::Result<()> {
+        frame::write_frame(&mut self.sock, op, payload)
+    }
+
+    pub fn recv(&mut self) -> io::Result<(u32, Vec<u8>)> {
+        frame::read_frame(&mut self.sock)
+    }
+
+    /// Leeft de verbinding nog? Kijkt zonder te wachten of Discord iets stuurde.
+    /// EOF of CLOSE = weg; PING wordt met PONG beantwoord. Inhoud wordt nooit gelogd.
+    pub fn alive(&mut self) -> bool {
+        let mut first = [0u8; 1];
+        if self.sock.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let peeked = self.sock.read(&mut first);
+        if self.sock.set_nonblocking(false).is_err() {
+            return false;
+        }
+        match peeked {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => true, // niets klaar: leeft
+            Ok(0) => {
+                eprintln!("verbinding verloren: Discord sloot de socket (EOF)");
+                false
+            }
+            Err(e) => {
+                eprintln!("verbinding verloren: {e}");
+                false
+            }
+            Ok(_) => {
+                // Een frame staat klaar: de eerste byte hebben we al, lees de rest.
+                let read = frame::read_frame(&mut Cursor::new(first).chain(&mut self.sock));
+                let Ok((op, body)) = read else { return false };
+                match op {
+                    OP_CLOSE => {
+                        eprintln!("verbinding verloren: Discord stuurde CLOSE");
+                        false
+                    }
+                    OP_PING => {
+                        let pong = serde_json::from_slice(&body).unwrap_or(json!({}));
+                        self.send(OP_PONG, &pong).is_ok()
+                    }
+                    _ => {
+                        eprintln!("onverwacht frame genegeerd (op {op})");
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
