@@ -1,0 +1,85 @@
+name: release
+
+# Handmatige start met een versienummer, bv. 0.1.0 of 0.0.1-rc1.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versie zonder v (bv. 0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - dir: darwin-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            exe: crowned-helper
+          - dir: darwin-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            exe: crowned-helper
+          - dir: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: crowned-helper.exe
+          - dir: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            exe: crowned-helper
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: musl-tools (Linux)
+        if: matrix.dir == 'linux-x64'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Bouwen (paden van de bouwmachine worden herschreven)
+        shell: bash
+        working-directory: helper
+        env:
+          RUSTFLAGS: >-
+            --remap-path-prefix=${{ github.workspace }}=/crowned
+            --remap-path-prefix=${{ runner.temp }}=/tmp
+        run: cargo build --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.dir }}
+          path: helper/target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Binaries in dist/ zetten
+        run: |
+          for d in darwin-arm64 darwin-x64 windows-x64 linux-x64; do
+            mkdir -p "dist/$d"
+            cp artifacts/$d/* "dist/$d/"
+          done
+          chmod +x dist/darwin-arm64/crowned-helper dist/darwin-x64/crowned-helper dist/linux-x64/crowned-helper
+      - name: Versie in plugin.json
+        run: |
+          jq --arg v "${{ inputs.version }}" '.version = $v' .claude-plugin/plugin.json > plugin.tmp
+          mv plugin.tmp .claude-plugin/plugin.json
+      - name: Commit, tag en push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist .claude-plugin/plugin.json
+          git commit -m "Release v${{ inputs.version }}"
+          git tag "v${{ inputs.version }}"
+          git push origin HEAD "v${{ inputs.version }}"
