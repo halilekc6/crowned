@@ -73,21 +73,22 @@ fn answers_ping_with_pong() {
 #[test]
 fn text_outside_whitelist_never_reaches_discord() {
     let fake = FakeDiscord::start("wl");
-    fake.write_status("Gebruikt Bash");
+    // Een sessie met een verboden tekst, naast een sessie met een toegelaten tekst.
+    fake.write_session("a", "Gebruikt Bash in /Users/x/secret", 1000);
+    fake.write_session("b", "Thinking", 2000);
     let _helper = Helper::start(&fake, "");
 
-    let early = fake.collect_for(Duration::from_secs(3));
-    assert!(early.iter().any(is_handshake), "helper verbond niet");
-    assert!(!early.iter().any(is_activity), "verboden status werd toch verstuurd");
-
-    fake.write_status("Thinking");
-    let later = fake.collect_for(Duration::from_secs(3));
-    let a = later.iter().find(|e| is_activity(e)).cloned().expect("toegelaten status niet verstuurd");
-    assert_eq!(activity(a)["details"], "Thinking");
-
-    for e in early.iter().chain(later.iter()) {
+    let events = fake.collect_for(Duration::from_secs(3));
+    assert!(events.iter().any(is_handshake), "helper verbond niet");
+    let acts: Vec<_> = events.iter().filter(|e| is_activity(e)).collect();
+    assert!(!acts.is_empty(), "toegelaten status niet verstuurd");
+    for a in acts {
+        let Event::Activity(a) = a else { unreachable!() };
+        assert_eq!(a["details"], "Thinking");
+    }
+    for e in &events {
         if let Event::Raw(raw) = e {
-            assert!(!raw.contains("Bash"), "verboden tekst in frame: {raw}");
+            assert!(!raw.contains("Bash") && !raw.contains("secret"), "verboden tekst in frame: {raw}");
         }
     }
 }

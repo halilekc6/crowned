@@ -130,12 +130,27 @@ impl FakeDiscord {
         write_frame(s, OP_PING, payload).unwrap();
     }
 
-    pub fn status_path(&self) -> PathBuf {
-        self.dir.join("status.json")
+    /// De datamap van de helper (zelfde map als de nep-socket).
+    pub fn data_dir(&self) -> PathBuf {
+        self.dir.clone()
     }
 
+    /// Schrijft `session-<id>.json` zoals de mod dat doet.
+    pub fn write_session(&self, id: &str, details: &str, started_at: u64) {
+        let body = json!({ "details": details, "startedAt": started_at }).to_string();
+        fs::write(self.dir.join(format!("session-{id}.json")), body).unwrap();
+    }
+
+    /// Zoals write_session, maar het bestand lijkt `age_secs` seconden geleden bijgewerkt.
+    pub fn write_session_aged(&self, id: &str, details: &str, started_at: u64, age_secs: u64) {
+        self.write_session(id, details, started_at);
+        let f = fs::OpenOptions::new().write(true).open(self.dir.join(format!("session-{id}.json"))).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs)).unwrap();
+    }
+
+    /// Eén sessie met vaste starttijd.
     pub fn write_status(&self, details: &str) {
-        fs::write(self.status_path(), json!({ "details": details }).to_string()).unwrap();
+        self.write_session("main", details, 1000);
     }
 }
 
@@ -179,12 +194,15 @@ pub struct Helper {
 
 impl Helper {
     pub fn start(fake: &FakeDiscord, image_key: &str) -> Helper {
-        Self::start_in(&fake.dir, &fake.status_path(), image_key)
+        Self::start_in(&fake.dir, &fake.data_dir(), image_key)
     }
 
-    pub fn start_in(tmpdir: &Path, status: &Path, image_key: &str) -> Helper {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_discord-presence-helper"))
-            .args(["123456", status.to_str().unwrap(), image_key, ""])
+    /// `tmpdir` is waar de nep-socket staat, `data_dir` de datamap met sessiebestanden en lock.
+    pub fn start_in(tmpdir: &Path, data_dir: &Path, image_key: &str) -> Helper {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_crowned-helper"))
+            .args(["123456", data_dir.to_str().unwrap(), image_key])
+            // Zonder levende sessies stopt de helper in de tests snel.
+            .env("CROWNED_IDLE_MS", "2000")
             .env("TMPDIR", tmpdir)
             // Alleen de nep-Discord mag gevonden worden, nooit een echte.
             .env_remove("XDG_RUNTIME_DIR")

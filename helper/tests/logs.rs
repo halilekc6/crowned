@@ -34,7 +34,8 @@ fn assert_clean(stderr: &str) {
 #[test]
 fn every_log_line_is_on_the_allowed_list() {
     let fake = FakeDiscord::start("logs");
-    fake.write_status("Gebruikt Bash in /Users/x/secret");
+    fake.write_session("x", "Gebruikt Bash in /Users/x/secret", 1);
+    fake.write_status("Session started");
     let helper = Helper::start(&fake, "mascot_pixel");
     fake.wait_for(T, is_handshake).expect("handshake");
 

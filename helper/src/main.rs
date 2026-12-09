@@ -1,35 +1,50 @@
-// Leest elke seconde een statusbestand en zet die als Discord Rich Presence.
-// Gebruik: discord-presence-helper <client_id> <status.json> <image_key|""> <github_url|"">
+// crowned-helper: zet de samengevoegde status van alle Claude Code-sessies als Discord Rich Presence.
+// Gebruik: crowned-helper <client_id> <datamap> <image_key|"">
+// Exitcodes: 0 = geen levende sessies meer, 2 = verkeerde argumenten, 3 = er draait al een helper.
 mod frame;
 mod ipc;
+mod lock;
 mod paths;
 mod presence;
+mod sessions;
 mod transport;
 
 use ipc::Conn;
-use serde_json::{json, Value};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::{env, fs, process, thread};
+use serde_json::json;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime};
+use std::{env, process, thread};
+
+/// Zonder levende sessie stopt de helper hierna (Discord wist dan de status).
+const DEFAULT_IDLE_MS: u64 = 10_000;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 5 {
-        eprintln!("gebruik: crowned-helper <client_id> <status.json> <image_key> <genegeerd>");
+    if args.len() != 4 {
+        eprintln!("gebruik: crowned-helper <client_id> <datamap> <image_key>");
         process::exit(2);
     }
-    let (client_id, status_path) = (&args[1], &args[2]);
-    // args[4] (github_url) wordt genegeerd: de knop staat vast in presence.rs. Weg in T2.3.
-    let image_key = args[3].trim();
+    let (client_id, data_dir, image_key) = (&args[1], Path::new(&args[2]), args[3].trim());
+    let idle_after = Duration::from_millis(
+        env::var("CROWNED_IDLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_IDLE_MS),
+    );
     let pid = process::id();
-    let start_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+
+    // Eén helper per computer. Stil stoppen als een andere de lock heeft; de mod probeert later opnieuw.
+    let _lock = match lock::acquire(&data_dir.join("helper.lock")) {
+        Ok(Some(f)) => f,
+        Ok(None) => process::exit(3),
+        Err(_) => process::exit(2),
+    };
 
     let mut conn: Option<Conn> = None;
     let mut last_sent = String::new();
     let mut nonce: u64 = 0;
+    let mut idle_since = Instant::now();
 
     loop {
         // Ouder (Claude Code) weg? Dan zijn we wees geworden: stil stoppen.
-        // Windows heeft hier geen std-variant; daar stopt de helper via T2.3 (geen sessies).
+        // Windows heeft hier geen std-variant; daar stopt de helper via de idle-regel hieronder.
         #[cfg(unix)]
         if std::os::unix::process::parent_id() == 1 {
             return;
@@ -42,6 +57,16 @@ fn main() {
             }
         }
 
+        let merged = sessions::aggregate(&sessions::read_dir(data_dir, SystemTime::now()));
+        let Some((details, start_ms)) = merged else {
+            if idle_since.elapsed() >= idle_after {
+                return; // `conn` valt weg: de socket sluit, Discord wist de status
+            }
+            thread::sleep(Duration::from_secs(1));
+            continue;
+        };
+        idle_since = Instant::now();
+
         if conn.is_none() {
             conn = Conn::connect(client_id);
             last_sent.clear(); // na herverbinden status opnieuw sturen
@@ -52,14 +77,10 @@ fn main() {
             }
         }
 
-        let current = fs::read_to_string(status_path).unwrap_or_default();
-        if !current.is_empty() && current != last_sent {
-            let status: Value = serde_json::from_str(&current).unwrap_or(json!({}));
-            let details = status["details"].as_str().unwrap_or("");
+        let key = format!("{details}|{start_ms}");
+        if key != last_sent {
             let Some(activity) = presence::build_activity(details, start_ms, image_key) else {
-                // Buiten de whitelist: stil negeren.
-                last_sent = current;
-                thread::sleep(Duration::from_secs(1));
+                last_sent = key;
                 continue;
             };
             nonce += 1;
@@ -77,7 +98,7 @@ fn main() {
                     } else {
                         eprintln!("SET_ACTIVITY ok");
                     }
-                    last_sent = current;
+                    last_sent = key;
                 }
                 Err(e) => {
                     eprintln!("verbinding verloren ({})", ipc::reason(&e));
