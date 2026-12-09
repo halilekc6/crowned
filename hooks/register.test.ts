@@ -34,3 +34,29 @@ test('a tool call with a sensitive argument only writes "Working"', async ($, on
     for (const w of writes) expect(w).not.toContain(secret)
   }
 })
+
+// Op een platform zonder helper: precies één toast, en de hooks lopen gewoon door.
+test('wsl gives one toast and the hooks keep running', async ($, on) => {
+  const toasts: string[] = []
+  let writes = 0
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { platform: 'wsl' } }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'x86_64\n', stderr: '' } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  on('fs.write', () => {
+    writes++
+    return { value: undefined }
+  })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/x', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]!).toContain('geen helper voor dit platform')
+  expect(writes).toBe(0)
+})

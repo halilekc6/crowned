@@ -1,4 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { helperRelPath } from './helper-path'
 
 // crowned: Discord Rich Presence voor Claude Code.
 // De mod heeft geen sockets, dus hij schrijft zijn status naar een bestand in de datamap
@@ -21,13 +22,15 @@ async function setStatus($: EngineInterface, path: string | undefined, startedAt
   }
 }
 
-// Alleen macOS op Apple Silicon heeft in v1 een helper.
+// Kiest de binary voor dit platform; zie helper-path.ts voor de ondersteunde combinaties.
 async function pickHelper($: EngineInterface): Promise<string | undefined> {
-  const info = await $.session.info()
-  if (info.platform !== 'macos') return undefined
-  const arch = (await $.process.run(['uname', '-m'])).stdout.trim()
-  if (arch !== 'arm64') return undefined
-  return `${$.plugin.root}/dist/darwin-arm64/crowned-helper`
+  const { platform } = await $.session.info()
+  let arch: string | undefined
+  if (platform === 'macos' || platform === 'linux') {
+    arch = (await $.process.run(['uname', '-m'])).stdout.trim()
+  }
+  const rel = helperRelPath(platform, arch)
+  return rel ? `${$.plugin.root}/${rel}` : undefined
 }
 
 // Houdt de helper in leven. De lus is het leven van het kindproces: eindigt hij, dan stopt de helper.
