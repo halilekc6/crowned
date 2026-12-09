@@ -186,6 +186,10 @@ impl Helper {
         let mut child = Command::new(env!("CARGO_BIN_EXE_discord-presence-helper"))
             .args(["123456", status.to_str().unwrap(), image_key, ""])
             .env("TMPDIR", tmpdir)
+            // Alleen de nep-Discord mag gevonden worden, nooit een echte.
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("TMP")
+            .env_remove("TEMP")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

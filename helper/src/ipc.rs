@@ -1,5 +1,6 @@
 //! Verbinding met de lokale Discord-client (Unix-socket).
 use crate::frame::{self, OP_CLOSE, OP_HANDSHAKE, OP_PING, OP_PONG};
+use crate::paths::{candidate_paths, Os};
 use serde_json::{json, Value};
 use std::io::{self, Cursor, Read};
 use std::os::unix::net::UnixStream;
@@ -15,12 +16,9 @@ pub struct Conn {
 }
 
 impl Conn {
-    /// Probeert $TMPDIR/discord-ipc-0 t.e.m. 9 en doet de handshake.
+    /// Probeert elk kandidaat-pad (zie paths.rs) en doet de handshake op het eerste dat antwoordt.
     pub fn connect(client_id: &str) -> Option<Conn> {
-        let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
-        let tmp = tmp.trim_end_matches('/');
-        for i in 0..10 {
-            let path = format!("{tmp}/discord-ipc-{i}");
+        for path in candidate_paths(|k| std::env::var(k).ok(), Os::current()) {
             let Ok(sock) = UnixStream::connect(&path) else { continue };
             sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
             let mut conn = Conn { sock };

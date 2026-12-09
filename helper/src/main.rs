@@ -2,6 +2,7 @@
 // Gebruik: discord-presence-helper <client_id> <status.json> <image_key|""> <github_url|"">
 mod frame;
 mod ipc;
+mod paths;
 mod presence;
 
 use ipc::Conn;
