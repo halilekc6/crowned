@@ -1,3 +1,4 @@
+#![cfg(unix)] // nep-Discord gebruikt een Unix-socket; Windows wordt handmatig getest (T6.2).
 //! De helper logt alleen vaste regels: nooit frame-inhoud, statusteksten of paden.
 mod support;
 

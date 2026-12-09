@@ -1,3 +1,4 @@
+#![cfg(unix)] // nep-Discord gebruikt een Unix-socket; Windows wordt handmatig getest (T6.2).
 //! Integratietests: de echte helper tegen een nep-Discord.
 mod support;
 

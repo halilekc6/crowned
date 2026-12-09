@@ -1,10 +1,13 @@
-//! Verbinding met de lokale Discord-client (Unix-socket).
+//! Verbinding met de lokale Discord-client. Platformonafhankelijk: zie transport.rs.
 use crate::frame::{self, OP_CLOSE, OP_HANDSHAKE, OP_PING, OP_PONG};
 use crate::paths::{candidate_paths, Os};
+use crate::transport::{self, Poll, Stream};
 use serde_json::{json, Value};
 use std::io::{self, Cursor, Read};
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
+
+/// Hoe lang we hoogstens op een antwoord van Discord wachten.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Reden voor in de log: alleen het soort fout, nooit inhoud of paden.
 pub fn reason(e: &io::Error) -> String {
@@ -12,15 +15,14 @@ pub fn reason(e: &io::Error) -> String {
 }
 
 pub struct Conn {
-    sock: UnixStream,
+    sock: Stream,
 }
 
 impl Conn {
     /// Probeert elk kandidaat-pad (zie paths.rs) en doet de handshake op het eerste dat antwoordt.
     pub fn connect(client_id: &str) -> Option<Conn> {
         for path in candidate_paths(|k| std::env::var(k).ok(), Os::current()) {
-            let Ok(sock) = UnixStream::connect(&path) else { continue };
-            sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let Ok(sock) = transport::open(&path) else { continue };
             let mut conn = Conn { sock };
             if conn.send(OP_HANDSHAKE, &json!({ "v": 1, "client_id": client_id })).is_err() {
                 continue;
@@ -42,6 +44,7 @@ impl Conn {
     }
 
     pub fn recv(&mut self) -> io::Result<(u32, Vec<u8>)> {
+        transport::wait_readable(&mut self.sock, REPLY_TIMEOUT)?;
         frame::read_frame(&mut self.sock)
     }
 
@@ -74,17 +77,9 @@ impl Conn {
     /// Leeft de verbinding nog? Kijkt zonder te wachten of Discord iets stuurde.
     /// EOF of CLOSE = weg; PING wordt met PONG beantwoord. Inhoud wordt nooit gelogd.
     pub fn alive(&mut self) -> bool {
-        let mut first = [0u8; 1];
-        if self.sock.set_nonblocking(true).is_err() {
-            return false;
-        }
-        let peeked = self.sock.read(&mut first);
-        if self.sock.set_nonblocking(false).is_err() {
-            return false;
-        }
-        match peeked {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => true, // niets klaar: leeft
-            Ok(0) => {
+        match transport::poll(&mut self.sock) {
+            Ok(Poll::Empty) => true, // niets klaar: leeft
+            Ok(Poll::Eof) => {
                 eprintln!("verbinding verloren (EOF)");
                 false
             }
@@ -92,9 +87,9 @@ impl Conn {
                 eprintln!("verbinding verloren ({})", reason(&e));
                 false
             }
-            Ok(_) => {
+            Ok(Poll::Byte(first)) => {
                 // Een frame staat klaar: de eerste byte hebben we al, lees de rest.
-                let read = frame::read_frame(&mut Cursor::new(first).chain(&mut self.sock));
+                let read = frame::read_frame(&mut Cursor::new([first]).chain(&mut self.sock));
                 let (op, body) = match read {
                     Ok(f) => f,
                     Err(e) => {

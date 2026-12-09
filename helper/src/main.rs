@@ -4,6 +4,7 @@ mod frame;
 mod ipc;
 mod paths;
 mod presence;
+mod transport;
 
 use ipc::Conn;
 use serde_json::{json, Value};
@@ -28,6 +29,8 @@ fn main() {
 
     loop {
         // Ouder (Claude Code) weg? Dan zijn we wees geworden: stil stoppen.
+        // Windows heeft hier geen std-variant; daar stopt de helper via T2.3 (geen sessies).
+        #[cfg(unix)]
         if std::os::unix::process::parent_id() == 1 {
             return;
         }
