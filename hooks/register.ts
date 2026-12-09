@@ -1,4 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { countLive, readControl, writeControl } from './control'
 import { helperRelPath } from './helper-path'
 
 // crowned: Discord Rich Presence voor Claude Code.
@@ -52,6 +53,13 @@ async function superviseHelper($: EngineInterface, bin: string, argv: string[], 
   }
 }
 
+// Bewaart de pauze: in $.store (over sessies heen) en in control.json (voor de helper).
+async function savePause($: EngineInterface, dataDir: string | undefined, value: boolean) {
+  if (dataDir) await writeControl($, dataDir, value)
+  await $.store.set('paused', value).catch(() => {})
+  $.ui.invalidate('ui.render')
+}
+
 export const register: Register = (on, options) => {
   const clientId = String(options.discord_client_id ?? '')
   const imageKey = String(options.large_image_key ?? '')
@@ -60,6 +68,8 @@ export const register: Register = (on, options) => {
   let current: Details = 'Session started'
   let ended = false
   let beat: { cancel: () => void } | undefined
+  let dataDir: string | undefined
+  let paused = false
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -70,8 +80,14 @@ export const register: Register = (on, options) => {
     }
     if (!clientId) return started
 
-    const dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
+    dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
     if (!dataDir) return started
+    // De pauze blijft bewaard over sessies heen: lees hem uit $.store en geef hem aan de helper.
+    paused = (await $.store.get('paused').catch(() => undefined)) === true
+    await writeControl($, dataDir, paused)
+    await $.command
+      .register({ name: 'presence', description: 'Pause or resume Discord presence', argumentHint: 'on|off|status' })
+      .catch(() => {})
     const id = (await $.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
     statusPath = `${dataDir}/session-${id}.json`
     startedAt = await $.clock.now()
@@ -84,6 +100,17 @@ export const register: Register = (on, options) => {
     void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended)
     return started
   }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'presence' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase()
+    if (arg === 'on' || arg === 'off') {
+      paused = arg === 'off'
+      await savePause($, dataDir, paused)
+    } else if (arg !== 'status' && arg !== '') return { text: 'Usage: /presence on | off | status' }
+    const live = dataDir ? await countLive($, dataDir) : 0
+    const state = paused ? 'paused' : 'live'
+    return { text: `crowned: Discord presence is ${state} (${live} active session${live === 1 ? '' : 's'})` }
+  })
 
   on('turn.start', async ($, e, next) => {
     current = 'Thinking'
