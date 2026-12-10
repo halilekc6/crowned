@@ -1,4 +1,4 @@
-//! Verbinding met de lokale Discord-client. Platformonafhankelijk: zie transport.rs.
+//! Connection to the local Discord client. Platform independent: see transport.rs.
 use crate::frame::{self, OP_CLOSE, OP_HANDSHAKE, OP_PING, OP_PONG};
 use crate::paths::{candidate_paths, Os};
 use crate::transport::{self, Poll, Stream};
@@ -6,10 +6,10 @@ use serde_json::{json, Value};
 use std::io::{self, Cursor, Read};
 use std::time::Duration;
 
-/// Hoe lang we hoogstens op een antwoord van Discord wachten.
+/// The longest we wait for a reply from Discord.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Reden voor in de log: alleen het soort fout, nooit inhoud of paden.
+/// Reason for the log: only the kind of error, never contents or paths.
 pub fn reason(e: &io::Error) -> String {
     format!("{:?}", e.kind())
 }
@@ -19,7 +19,7 @@ pub struct Conn {
 }
 
 impl Conn {
-    /// Probeert elk kandidaat-pad (zie paths.rs) en doet de handshake op het eerste dat antwoordt.
+    /// Tries every candidate path (see paths.rs) and does the handshake on the first one that answers.
     pub fn connect(client_id: &str) -> Option<Conn> {
         for path in candidate_paths(|k| std::env::var(k).ok(), Os::current()) {
             let Ok(sock) = transport::open(&path) else { continue };
@@ -28,12 +28,12 @@ impl Conn {
                 continue;
             }
             match conn.recv() {
-                // Het antwoord bevat Discord-gebruikersinfo: bewust niet loggen.
+                // The reply contains Discord user info: deliberately not logged.
                 Ok(_) => {
-                    eprintln!("verbonden");
+                    eprintln!("connected");
                     return Some(conn);
                 }
-                Err(e) => eprintln!("verbinding verloren (handshake {})", reason(&e)),
+                Err(e) => eprintln!("connection lost (handshake {})", reason(&e)),
             }
         }
         None
@@ -48,8 +48,8 @@ impl Conn {
         frame::read_frame(&mut self.sock)
     }
 
-    /// Stuurt een verzoek en wacht op het antwoord met dezelfde `nonce`.
-    /// Een PING ertussen krijgt een PONG; CLOSE betekent dat de verbinding weg is.
+    /// Sends a request and waits for the reply with the same `nonce`.
+    /// A PING in between gets a PONG; CLOSE means the connection is gone.
     pub fn request(&mut self, payload: &Value) -> io::Result<Value> {
         let nonce = payload["nonce"].clone();
         self.send(frame::OP_FRAME, payload)?;
@@ -74,32 +74,32 @@ impl Conn {
         }
     }
 
-    /// Leeft de verbinding nog? Kijkt zonder te wachten of Discord iets stuurde.
-    /// EOF of CLOSE = weg; PING wordt met PONG beantwoord. Inhoud wordt nooit gelogd.
+    /// Is the connection still alive? Checks without waiting whether Discord sent anything.
+    /// EOF or CLOSE = gone; PING is answered with PONG. Contents are never logged.
     pub fn alive(&mut self) -> bool {
         match transport::poll(&mut self.sock) {
-            Ok(Poll::Empty) => true, // niets klaar: leeft
+            Ok(Poll::Empty) => true, // nothing ready: alive
             Ok(Poll::Eof) => {
-                eprintln!("verbinding verloren (EOF)");
+                eprintln!("connection lost (EOF)");
                 false
             }
             Err(e) => {
-                eprintln!("verbinding verloren ({})", reason(&e));
+                eprintln!("connection lost ({})", reason(&e));
                 false
             }
             Ok(Poll::Byte(first)) => {
-                // Een frame staat klaar: de eerste byte hebben we al, lees de rest.
+                // A frame is ready: we already have the first byte, read the rest.
                 let read = frame::read_frame(&mut Cursor::new([first]).chain(&mut self.sock));
                 let (op, body) = match read {
                     Ok(f) => f,
                     Err(e) => {
-                        eprintln!("verbinding verloren ({})", reason(&e));
+                        eprintln!("connection lost ({})", reason(&e));
                         return false;
                     }
                 };
                 match op {
                     OP_CLOSE => {
-                        eprintln!("verbinding verloren (CLOSE)");
+                        eprintln!("connection lost (CLOSE)");
                         false
                     }
                     OP_PING => {
@@ -107,7 +107,7 @@ impl Conn {
                         self.send(OP_PONG, &pong).is_ok()
                     }
                     _ => {
-                        eprintln!("onverwacht frame (op {op})");
+                        eprintln!("unexpected frame (op {op})");
                         true
                     }
                 }

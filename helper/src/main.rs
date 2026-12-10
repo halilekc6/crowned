@@ -1,6 +1,6 @@
-// crowned-helper: zet de samengevoegde status van alle Claude Code-sessies als Discord Rich Presence.
-// Gebruik: crowned-helper <client_id> <datamap> <image_key|"">
-// Exitcodes: 0 = geen levende sessies meer, 2 = verkeerde argumenten, 3 = er draait al een helper.
+// crowned-helper: sets the merged status of all Claude Code sessions as Discord Rich Presence.
+// Usage: crowned-helper <client_id> <data_dir> <image_key|"">
+// Exit codes: 0 = no live sessions left, 2 = wrong arguments, 3 = a helper is already running.
 mod frame;
 mod ipc;
 mod lock;
@@ -15,10 +15,10 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, process, thread};
 
-/// Zonder levende sessie stopt de helper hierna (Discord wist dan de status).
+/// Without a live session the helper stops after this (Discord then clears the status).
 const DEFAULT_IDLE_MS: u64 = 10_000;
 
-/// `control.json` = {"paused":true|false}. Ontbreekt of kapot: niet gepauzeerd.
+/// `control.json` = {"paused":true|false}. Missing or broken: not paused.
 fn is_paused(data_dir: &Path) -> bool {
     std::fs::read(data_dir.join("control.json"))
         .ok()
@@ -29,7 +29,7 @@ fn is_paused(data_dir: &Path) -> bool {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() != 4 {
-        eprintln!("gebruik: crowned-helper <client_id> <datamap> <image_key>");
+        eprintln!("usage: crowned-helper <client_id> <data_dir> <image_key>");
         process::exit(2);
     }
     let (client_id, data_dir, image_key) = (&args[1], Path::new(&args[2]), args[3].trim());
@@ -38,7 +38,7 @@ fn main() {
     );
     let pid = process::id();
 
-    // Eén helper per computer. Stil stoppen als een andere de lock heeft; de mod probeert later opnieuw.
+    // One helper per computer. Stop silently if another one holds the lock; the mod retries later.
     let _lock = match lock::acquire(&data_dir.join("helper.lock")) {
         Ok(Some(f)) => f,
         Ok(None) => process::exit(3),
@@ -51,14 +51,14 @@ fn main() {
     let mut idle_since = Instant::now();
 
     loop {
-        // Ouder (Claude Code) weg? Dan zijn we wees geworden: stil stoppen.
-        // Windows heeft hier geen std-variant; daar stopt de helper via de idle-regel hieronder.
+        // Parent (Claude Code) gone? Then we are orphaned: stop silently.
+        // Windows has no std equivalent here; there the helper stops via the idle rule below.
         #[cfg(unix)]
         if std::os::unix::process::parent_id() == 1 {
             return;
         }
 
-        // Elke seconde nagaan of Discord de socket niet stil gesloten heeft.
+        // Check every second whether Discord silently closed the socket.
         if let Some(c) = conn.as_mut() {
             if !c.alive() {
                 conn = None;
@@ -66,17 +66,17 @@ fn main() {
         }
 
         let merged = sessions::aggregate(&sessions::read_dir(data_dir, SystemTime::now()));
-        let Some((details, start_ms)) = merged else {
+        let Some(sessions::Merged { details, since: start_ms, model }) = merged else {
             if idle_since.elapsed() >= idle_after {
-                return; // `conn` valt weg: de socket sluit, Discord wist de status
+                return; // `conn` is dropped: the socket closes, Discord clears the status
             }
             thread::sleep(Duration::from_secs(1));
             continue;
         };
         idle_since = Instant::now();
 
-        // Pauze = verbinding sluiten; Discord wist de status meteen. Bij hervatten
-        // verbindt de lus hieronder opnieuw en zet hij de samengevoegde status.
+        // Pause = close the connection; Discord clears the status immediately. On resume
+        // the loop below reconnects and sets the merged status.
         if is_paused(data_dir) {
             conn = None;
             last_sent.clear();
@@ -86,17 +86,17 @@ fn main() {
 
         if conn.is_none() {
             conn = Conn::connect(client_id);
-            last_sent.clear(); // na herverbinden status opnieuw sturen
+            last_sent.clear(); // resend the status after reconnecting
             if conn.is_none() {
-                // Discord draait niet: stil opnieuw proberen.
+                // Discord is not running: retry silently.
                 thread::sleep(Duration::from_secs(5));
                 continue;
             }
         }
 
-        let key = format!("{details}|{start_ms}");
+        let key = format!("{details}|{start_ms}|{}", model.as_deref().unwrap_or(""));
         if key != last_sent {
-            let Some(activity) = presence::build_activity(details, start_ms, image_key) else {
+            let Some(activity) = presence::build_activity(details, start_ms, model.as_deref(), image_key) else {
                 last_sent = key;
                 continue;
             };
@@ -109,16 +109,16 @@ fn main() {
             let c = conn.as_mut().unwrap();
             match c.request(&payload) {
                 Ok(reply) => {
-                    // Nooit het antwoord zelf loggen: alleen ok, of de foutcode.
+                    // Never log the reply itself: only ok, or the error code.
                     if reply["evt"] == "ERROR" {
-                        eprintln!("SET_ACTIVITY fout {}", reply["data"]["code"].as_u64().unwrap_or(0));
+                        eprintln!("SET_ACTIVITY error {}", reply["data"]["code"].as_u64().unwrap_or(0));
                     } else {
                         eprintln!("SET_ACTIVITY ok");
                     }
                     last_sent = key;
                 }
                 Err(e) => {
-                    eprintln!("verbinding verloren ({})", ipc::reason(&e));
+                    eprintln!("connection lost ({})", ipc::reason(&e));
                     conn = None;
                     continue;
                 }

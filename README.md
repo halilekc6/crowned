@@ -8,15 +8,15 @@ Discord Rich Presence for Claude Code. Private by design.
 
 | Field | Value |
 |---|---|
-| `details` | exactly one of: `Session started`, `Thinking`, `Working`, `Waiting for you` |
-| `state` | `Claude Code` |
-| elapsed timer | counts from the start of your session |
+| `details` | exactly one of 11 texts: `Session started`, `Thinking`, `Waiting for you`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, `Using a skill`, `Using tools`. The work category is derived from the tool's name only, never its arguments; unknown tools (including MCP tools) show `Using tools` |
+| `state` | `Claude Code`, or `Claude Code · <model family and version>`, e.g. `Claude Code · Opus 5.5` (only for Opus, Sonnet, Haiku, Fable and Mythos) |
+| elapsed timer | time spent on the current turn, or time waiting for you |
 | large image | the crowned mascot, hover text `Made by Halil` |
 | button | one: `Get crowned`, linking to this repo |
 
 Nothing else. No prompts, file names, project names, paths, tool names, commands, tokens or stats.
 
-This is enforced twice: the mod can only produce those four texts (it is typed that way), and the helper whitelists `details` and hardcodes the rest. The tool hook never reads tool arguments, and the logs contain only fixed lines.
+This is enforced twice: the mod can only produce those texts and model labels (it is typed that way), and the helper re-validates `details` and the model against fixed lists, dropping anything else. The tool hook only reads the tool's name, never its arguments, and the logs contain only fixed lines.
 
 ## Install
 
@@ -31,7 +31,7 @@ crowned works in the terminal and in the Code tab of the Claude desktop app.
 
 ## Several sessions
 
-Multiple sessions at once are merged into one status. A session counts as alive while its status file was touched in the last 60 seconds (the mod writes a heartbeat every 15 s). The displayed text is the highest-priority one among live sessions: `Working` > `Thinking` > `Waiting for you` > `Session started`. The timer starts at the earliest live session.
+Multiple sessions at once are merged into one status. A session counts as alive while its status file was touched in the last 60 seconds (the mod writes a heartbeat every 15 s). The session shown is the highest-priority one among live sessions: any work category (`Writing code`, `Reading code`, ...) > `Thinking` > `Waiting for you` > `Session started`; ties go to the session whose current phase started most recently. Its text, timer and model are what Discord shows.
 
 ## Pause
 

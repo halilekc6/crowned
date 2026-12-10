@@ -1,5 +1,5 @@
-#![cfg(unix)] // nep-Discord gebruikt een Unix-socket; Windows wordt handmatig getest (T6.2).
-//! Integratietests: de echte helper tegen een nep-Discord.
+#![cfg(unix)] // fake Discord uses a Unix socket; Windows is tested manually.
+//! Integration tests: the real helper against a fake Discord.
 mod support;
 
 use serde_json::json;
@@ -11,7 +11,7 @@ const T: Duration = Duration::from_secs(6);
 fn activity(e: Event) -> serde_json::Value {
     match e {
         Event::Activity(a) => a,
-        other => panic!("verwachtte activity, kreeg {other:?}"),
+        other => panic!("expected activity, got {other:?}"),
     }
 }
 
@@ -21,11 +21,11 @@ fn handshake_then_set_activity() {
     fake.write_status("Working");
     let _helper = Helper::start(&fake, "mascot_pixel");
 
-    let hs = fake.wait_for(T, is_handshake).expect("geen handshake");
+    let hs = fake.wait_for(T, is_handshake).expect("no handshake");
     let Event::Handshake(hs) = hs else { unreachable!() };
     assert_eq!(hs, json!({ "v": 1, "client_id": "123456" }));
 
-    let a = activity(fake.wait_for(T, is_activity).expect("geen activity"));
+    let a = activity(fake.wait_for(T, is_activity).expect("no activity"));
     assert_eq!(a["details"], "Working");
     assert_eq!(a["state"], "Claude Code");
     assert_eq!(a["assets"]["large_image"], "mascot_pixel");
@@ -36,11 +36,11 @@ fn reconnects_after_close() {
     let fake = FakeDiscord::start("close");
     fake.write_status("Thinking");
     let _helper = Helper::start(&fake, "");
-    fake.wait_for(T, is_activity).expect("eerste activity");
+    fake.wait_for(T, is_activity).expect("first activity");
 
     fake.send_close();
-    fake.wait_for(T, is_handshake).expect("geen nieuwe handshake na CLOSE");
-    let a = activity(fake.wait_for(T, is_activity).expect("status niet opnieuw gezet"));
+    fake.wait_for(T, is_handshake).expect("no new handshake after CLOSE");
+    let a = activity(fake.wait_for(T, is_activity).expect("status not set again"));
     assert_eq!(a["details"], "Thinking");
 }
 
@@ -49,11 +49,11 @@ fn reconnects_after_eof() {
     let fake = FakeDiscord::start("eof");
     fake.write_status("Waiting for you");
     let _helper = Helper::start(&fake, "");
-    fake.wait_for(T, is_activity).expect("eerste activity");
+    fake.wait_for(T, is_activity).expect("first activity");
 
     fake.drop_connection();
-    fake.wait_for(T, is_handshake).expect("geen nieuwe handshake na EOF");
-    let a = activity(fake.wait_for(T, is_activity).expect("status niet opnieuw gezet"));
+    fake.wait_for(T, is_handshake).expect("no new handshake after EOF");
+    let a = activity(fake.wait_for(T, is_activity).expect("status not set again"));
     assert_eq!(a["details"], "Waiting for you");
 }
 
@@ -62,10 +62,10 @@ fn answers_ping_with_pong() {
     let fake = FakeDiscord::start("ping");
     fake.write_status("Working");
     let _helper = Helper::start(&fake, "");
-    fake.wait_for(T, is_activity).expect("eerste activity");
+    fake.wait_for(T, is_activity).expect("first activity");
 
     fake.send_ping(&json!({ "x": 1, "y": "z" }));
-    let pong = fake.wait_for(T, |e| matches!(e, Event::Pong(_))).unwrap_or_else(|| panic!("geen PONG; helper-stderr:\n{}", _helper.stderr()));
+    let pong = fake.wait_for(T, |e| matches!(e, Event::Pong(_))).unwrap_or_else(|| panic!("no PONG; helper stderr:\n{}", _helper.stderr()));
     let Event::Pong(body) = pong else { unreachable!() };
     assert_eq!(body, json!({ "x": 1, "y": "z" }));
 }
@@ -73,22 +73,22 @@ fn answers_ping_with_pong() {
 #[test]
 fn text_outside_whitelist_never_reaches_discord() {
     let fake = FakeDiscord::start("wl");
-    // Een sessie met een verboden tekst, naast een sessie met een toegelaten tekst.
-    fake.write_session("a", "Gebruikt Bash in /Users/x/secret", 1000);
+    // A session with a forbidden string, next to a session with an allowed string.
+    fake.write_session("a", "Used Bash in /Users/x/secret", 1000);
     fake.write_session("b", "Thinking", 2000);
     let _helper = Helper::start(&fake, "");
 
     let events = fake.collect_for(Duration::from_secs(3));
-    assert!(events.iter().any(is_handshake), "helper verbond niet");
+    assert!(events.iter().any(is_handshake), "helper did not connect");
     let acts: Vec<_> = events.iter().filter(|e| is_activity(e)).collect();
-    assert!(!acts.is_empty(), "toegelaten status niet verstuurd");
+    assert!(!acts.is_empty(), "allowed status was not sent");
     for a in acts {
         let Event::Activity(a) = a else { unreachable!() };
         assert_eq!(a["details"], "Thinking");
     }
     for e in &events {
         if let Event::Raw(raw) = e {
-            assert!(!raw.contains("Bash") && !raw.contains("secret"), "verboden tekst in frame: {raw}");
+            assert!(!raw.contains("Bash") && !raw.contains("secret"), "forbidden text in frame: {raw}");
         }
     }
 }
@@ -102,17 +102,17 @@ fn ping_between_request_and_reply_is_answered_and_not_taken_as_reply() {
 
     let pong = fake
         .wait_for(T, |e| matches!(e, Event::Pong(_)))
-        .unwrap_or_else(|| panic!("geen PONG; helper-stderr:\n{}", helper.stderr()));
+        .unwrap_or_else(|| panic!("no PONG; helper stderr:\n{}", helper.stderr()));
     let Event::Pong(body) = pong else { unreachable!() };
     assert_eq!(body, json!({ "between": true }));
 
-    // Blijft verbonden en stuurt een volgende status gewoon door, zonder nieuwe handshake.
+    // Stays connected and simply sends the next status, without a new handshake.
     fake.write_status("Thinking");
     let after = fake.collect_for(Duration::from_secs(3));
-    assert!(!after.iter().any(is_handshake), "helper verbond opnieuw; stderr:\n{}", helper.stderr());
+    assert!(!after.iter().any(is_handshake), "helper reconnected; stderr:\n{}", helper.stderr());
     assert!(
         after.iter().any(|e| matches!(e, Event::Activity(a) if a["details"] == "Thinking")),
-        "tweede status kwam niet aan; stderr:\n{}",
+        "second status did not arrive; stderr:\n{}",
         helper.stderr()
     );
 }

@@ -10,7 +10,7 @@ test('a pause set by another session shows in /presence status', async ($, on) =
 
   expect((await $.command.run({ command: 'presence', args: 'status' })).text).toContain('live')
 
-  files.control = '{"paused":true}' // een andere sessie pauzeerde
+  files.control = '{"paused":true}' // another session paused
   await clock.advance(15_000)
 
   expect((await $.command.run({ command: 'presence', args: 'status' })).text).toContain('paused')

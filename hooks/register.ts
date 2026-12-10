@@ -1,29 +1,42 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { countLive, readControl, writeControl } from './control'
 import { helperRelPath } from './helper-path'
+import { type Details, modelLabel, toolDetails } from './activity'
 
-// crowned: Discord Rich Presence voor Claude Code.
-// De mod heeft geen sockets, dus hij schrijft zijn status naar een bestand in de datamap
-// van de plugin; een kleine helper (dist/) leest dat en praat met Discord.
-// Elke sessie heeft een eigen bestand, zodat meerdere sessies tegelijk kunnen draaien.
+// crowned: Discord Rich Presence for Claude Code.
+// The mod has no sockets, so it writes its status to a file in the plugin's data directory;
+// a small helper (dist/) reads that file and talks to Discord.
+// Each session has its own file, so several sessions can run at the same time.
 
-// PRIVACY: alleen deze vier vaste teksten mogen ooit naar de helper.
-// Nooit toolnamen, argumenten, bestandsnamen, projectnamen of prompttekst.
-type Details = 'Session started' | 'Thinking' | 'Working' | 'Waiting for you'
+// PRIVACY: only whitelisted values (see activity.ts) may ever go to the helper.
+// Never tool names, arguments, file names, project names or prompt text.
 
 const HEARTBEAT_MS = 15_000
 
-// Schrijft de status; een fout hier mag Claude Code nooit blokkeren.
-async function setStatus($: EngineInterface, path: string | undefined, startedAt: number, details: Details) {
+type Status = { details: Details; startedAt: number; since: number; model?: string }
+
+// Writes the status; a failure here must never block Claude Code.
+async function setStatus($: EngineInterface, path: string | undefined, status: Status) {
   if (!path) return
   try {
-    await $.fs.write(path, JSON.stringify({ details, startedAt }))
-  } catch (err) {
-    $.ui.log(`crowned: status schrijven faalde: ${err}`, { to: 'debug' })
+    await $.fs.write(path, JSON.stringify(status))
+  } catch {
+    // Fixed line only: never log the error, it could contain a path.
+    $.ui.log('crowned: writing status failed', { to: 'debug' })
   }
 }
 
-// Kiest de binary voor dit platform; zie helper-path.ts voor de ondersteunde combinaties.
+// Reads the main loop's model as a whitelisted label; undefined when unknown.
+async function readModel($: EngineInterface): Promise<string | undefined> {
+  try {
+    return modelLabel(await $.session.model())
+  } catch {
+    $.ui.log('crowned: reading the model failed', { to: 'debug' })
+    return undefined
+  }
+}
+
+// Picks the binary for this platform; see helper-path.ts for the supported combinations.
 async function pickHelper($: EngineInterface): Promise<string | undefined> {
   const { platform } = await $.session.info()
   let arch: string | undefined
@@ -34,8 +47,8 @@ async function pickHelper($: EngineInterface): Promise<string | undefined> {
   return rel ? `${$.plugin.root}/${rel}` : undefined
 }
 
-// Houdt de helper in leven. De lus is het leven van het kindproces: eindigt hij, dan stopt de helper.
-// Exitcode 3 = er draait al een helper (van een andere sessie); probeer later opnieuw.
+// Keeps the helper alive. The loop is the child process's lifetime: when it ends, the helper stops.
+// Exit code 3 = a helper is already running (from another session); retry later.
 async function superviseHelper($: EngineInterface, bin: string, argv: string[], isEnded: () => boolean) {
   while (!isEnded()) {
     let code: number | null = null
@@ -43,9 +56,10 @@ async function superviseHelper($: EngineInterface, bin: string, argv: string[], 
       const child = $.process.spawn({ argv: [bin, ...argv] })
       for await (const { text } of child) $.ui.log(`helper: ${text.trimEnd()}`, { to: 'debug' })
       code = (await child.result).code
-    } catch (err) {
+    } catch {
       $.ui.toast('crowned: could not start the helper')
-      $.ui.log(`crowned: spawn faalde: ${err}`, { to: 'debug' })
+      // Fixed line only: never log the error, it could contain a path.
+      $.ui.log('crowned: spawning the helper failed', { to: 'debug' })
       return
     }
     if (isEnded()) return
@@ -53,19 +67,21 @@ async function superviseHelper($: EngineInterface, bin: string, argv: string[], 
   }
 }
 
-// Bewaart de pauze: in $.store (over sessies heen) en in control.json (voor de helper).
+// Stores the pause state: in $.store (across sessions) and in control.json (for the helper).
 async function savePause($: EngineInterface, dataDir: string | undefined, value: boolean) {
   if (dataDir) await writeControl($, dataDir, value)
   await $.store.set('paused', value).catch(() => {})
-  $.ui.invalidate('ui.render')
 }
 
 export const register: Register = (on, options) => {
   const clientId = String(options.discord_client_id ?? '')
   const imageKey = String(options.large_image_key ?? '')
-  let statusPath: string | undefined // gewone module-variabelen: starten opnieuw bij elke reload
+  let statusPath: string | undefined // plain module variables: reset on every reload
   let startedAt = 0
+  let since = 0 // start of the current phase: the turn, or the wait for the user
+  let model: string | undefined
   let current: Details = 'Session started'
+  const status = (): Status => ({ details: current, startedAt, since, ...(model ? { model } : {}) })
   let ended = false
   let beat: { cancel: () => void } | undefined
   let dataDir: string | undefined
@@ -81,7 +97,7 @@ export const register: Register = (on, options) => {
 
     dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
     if (!dataDir) return started
-    // De pauze blijft bewaard over sessies heen: lees hem uit $.store en geef hem aan de helper.
+    // The pause state persists across sessions: read it from $.store and hand it to the helper.
     const storedPause = (await $.store.get('paused').catch(() => undefined)) === true
     await writeControl($, dataDir, storedPause)
     await $.command
@@ -90,15 +106,17 @@ export const register: Register = (on, options) => {
     const id = (await $.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
     statusPath = `${dataDir}/session-${id}.json`
     startedAt = await $.clock.now()
+    since = startedAt
     current = 'Session started'
-    await setStatus($, statusPath, startedAt, current)
+    model = await readModel($)
+    await setStatus($, statusPath, status())
 
-    // Hartslag: een bestand ouder dan 60 s telt voor de helper als een gestorven sessie.
+    // Heartbeat: to the helper, a file older than 60 s means a dead session.
     beat = $.clock.every(HEARTBEAT_MS, async () => {
-      await setStatus($, statusPath, startedAt, current)
+      await setStatus($, statusPath, status())
     })
-    // Bewust niet awaiten: de lus draait door na deze hook.
-    void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended).catch(() => {}) // afgebroken bij unload
+    // Deliberately not awaited: the loop keeps running after this hook.
+    void superviseHelper($, bin, [clientId, dataDir, imageKey], () => ended).catch(() => {}) // aborted on unload
     return started
   }).catch(($, e, next) => next(e))
 
@@ -112,29 +130,35 @@ export const register: Register = (on, options) => {
     return { text: `crowned: Discord presence is ${state} (${live} active session${live === 1 ? '' : 's'})` }
   })
 
-  // Geen band boven de prompt: de mod laat het scherm met rust. Pauzeren kan via /presence.
-
   on('turn.start', async ($, e, next) => {
-    current = 'Thinking'
-    await setStatus($, statusPath, startedAt, current)
+    // Subagent turns (agentId) must not touch the timer or the status.
+    if (e.agentId === undefined) {
+      current = 'Thinking'
+      since = await $.clock.now()
+      model = await readModel($)
+      await setStatus($, statusPath, status())
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
-    current = 'Working'
-    await setStatus($, statusPath, startedAt, current) // elke tool, ook Bash/Read/MCP: e wordt niet gelezen
+    current = toolDetails(e.tool) // only the tool's name is read, never its arguments; `since` stays
+    await setStatus($, statusPath, status())
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    current = 'Waiting for you'
-    await setStatus($, statusPath, startedAt, current)
+    if (e.agentId === undefined) {
+      current = 'Waiting for you'
+      since = await $.clock.now()
+      await setStatus($, statusPath, status())
+    }
     return done
   }).catch(($, e, next) => next(e))
 
   on('session.end', async ($, e, next) => {
-    // Na een /clear loopt de sessie door: dan niets doen.
+    // After /clear the session continues: do nothing.
     if (e.reason !== 'clear') {
       ended = true
       beat?.cancel()

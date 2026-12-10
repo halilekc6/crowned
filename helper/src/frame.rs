@@ -1,4 +1,4 @@
-//! Discord IPC-framing: opcode (u32 LE) + lengte (u32 LE) + JSON-body.
+//! Discord IPC framing: opcode (u32 LE) + length (u32 LE) + JSON body.
 use serde_json::Value;
 use std::io::{self, Read, Write};
 
@@ -8,10 +8,10 @@ pub const OP_CLOSE: u32 = 2;
 pub const OP_PING: u32 = 3;
 pub const OP_PONG: u32 = 4;
 
-/// Grootste body die we aanvaarden; beschermt tegen een kapotte of vijandige socket.
+/// Largest body we accept; protects against a broken or hostile socket.
 pub const MAX_FRAME_LEN: usize = 64 * 1024;
 
-/// Zet een opcode en JSON om in de bytes van één frame.
+/// Turns an opcode and JSON into the bytes of one frame.
 pub fn encode(op: u32, payload: &Value) -> Vec<u8> {
     let body = payload.to_string().into_bytes();
     let mut buf = Vec::with_capacity(8 + body.len());
@@ -25,14 +25,14 @@ pub fn write_frame<W: Write>(w: &mut W, op: u32, payload: &Value) -> io::Result<
     w.write_all(&encode(op, payload))
 }
 
-/// Leest één volledig frame: (opcode, body-bytes).
+/// Reads one complete frame: (opcode, body bytes).
 pub fn read_frame<R: Read>(r: &mut R) -> io::Result<(u32, Vec<u8>)> {
     let mut header = [0u8; 8];
     r.read_exact(&mut header)?;
     let op = u32::from_le_bytes(header[0..4].try_into().unwrap());
     let len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
     if len > MAX_FRAME_LEN {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame te groot"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut body = vec![0u8; len];
     r.read_exact(&mut body)?;

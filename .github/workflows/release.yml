@@ -1,11 +1,11 @@
 name: release
 
-# Handmatige start met een versienummer, bv. 0.1.0 of 0.0.1-rc1.
+# Started manually with a version number, e.g. 0.1.0 or 0.0.1-rc1.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versie zonder v (bv. 0.1.0)"
+        description: "Version without the v (e.g. 0.1.0)"
         required: true
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
       - name: musl-tools (Linux)
         if: matrix.dir == 'linux-x64'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Bouwen (paden van de bouwmachine worden herschreven)
+      - name: Build (build machine paths are rewritten)
         shell: bash
         working-directory: helper
         env:
@@ -64,18 +64,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Binaries in dist/ zetten
+      - name: Put binaries in dist/
         run: |
           for d in darwin-arm64 darwin-x64 windows-x64 linux-x64; do
             mkdir -p "dist/$d"
             cp artifacts/$d/* "dist/$d/"
           done
           chmod +x dist/darwin-arm64/crowned-helper dist/darwin-x64/crowned-helper dist/linux-x64/crowned-helper
-      - name: Versie in plugin.json
+      - name: Version in plugin.json
         run: |
           jq --arg v "${{ inputs.version }}" '.version = $v' .claude-plugin/plugin.json > plugin.tmp
           mv plugin.tmp .claude-plugin/plugin.json
-      - name: Commit, tag en push
+      - name: Commit, tag and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

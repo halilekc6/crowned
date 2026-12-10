@@ -1,6 +1,6 @@
-// Kiest de helper-binary (relatief aan de pluginmap) voor een platform en architectuur.
-// `arch` is de uitvoer van `uname -m`; Windows heeft die niet en krijgt altijd x64
-// (Windows op ARM voert x64-programma's uit via emulatie).
+// Picks the helper binary (relative to the plugin directory) for a platform and architecture.
+// `arch` is the output of `uname -m`; Windows has none and always gets x64
+// (Windows on ARM runs x64 programs through emulation).
 export function helperRelPath(platform: string | undefined, arch: string | undefined): string | undefined {
   switch (platform) {
     case 'macos':
@@ -12,6 +12,6 @@ export function helperRelPath(platform: string | undefined, arch: string | undef
     case 'windows':
       return 'dist/windows-x64/crowned-helper.exe'
     default:
-      return undefined // wsl en unknown: de Discord-socket van Windows is niet bereikbaar
+      return undefined // wsl and unknown: the Windows Discord socket is not reachable
   }
 }

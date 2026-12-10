@@ -1,8 +1,8 @@
-// Nep-engine voor een macOS-sessie met een datamap; geeft terug wat de mod schreef.
+// Fake engine for a macOS session with a data directory; returns what the mod wrote.
 export function mockEngine(on: any, opts: { storedPause?: boolean; skipClock?: boolean } = {}) {
   const writes: { path: string; text: string }[] = []
   const stored: Record<string, unknown> = {}
-  const files = { control: '{"paused":false}' } // wat $.fs.read van control.json teruggeeft
+  const files = { control: '{"paused":false}' } // what $.fs.read returns for control.json
   if (opts.storedPause !== undefined) stored.paused = opts.storedPause
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { platform: 'macos' } }))

@@ -1,16 +1,16 @@
-//! Het platformspecifieke deel van de verbinding: Unix-socket of Windows named pipe.
-//! `ipc.rs` gebruikt alleen `Stream`, `open`, `poll` en `wait_readable`.
+//! The platform-specific part of the connection: Unix socket or Windows named pipe.
+//! `ipc.rs` only uses `Stream`, `open`, `poll` and `wait_readable`.
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// Wat er zonder te wachten op de verbinding klaarstaat.
+/// What is ready on the connection without waiting.
 pub enum Poll {
-    /// Niets: de verbinding leeft.
+    /// Nothing: the connection is alive.
     Empty,
-    /// De andere kant sloot de verbinding.
+    /// The other side closed the connection.
     Eof,
-    /// Eén byte gelezen; de rest van het frame volgt.
+    /// One byte read; the rest of the frame follows.
     Byte(u8),
 }
 
@@ -43,7 +43,7 @@ mod imp {
         }
     }
 
-    /// Op Unix doet de read-timeout van de socket dit al.
+    /// On Unix the socket's read timeout already does this.
     pub fn wait_readable(_s: &mut Stream, _timeout: Duration) -> io::Result<()> {
         Ok(())
     }
@@ -61,7 +61,7 @@ mod imp {
 
     pub type Stream = File;
 
-    /// Windows: de pipe is gesloten door de andere kant.
+    /// Windows: the pipe was closed by the other side.
     const ERROR_BROKEN_PIPE: i32 = 109;
 
     #[link(name = "kernel32")]
@@ -80,10 +80,10 @@ mod imp {
         OpenOptions::new().read(true).write(true).open(path)
     }
 
-    /// Hoeveel bytes staan er klaar, zonder ze te lezen? None = pipe gesloten.
+    /// How many bytes are ready, without reading them? None = pipe closed.
     fn available(s: &Stream) -> io::Result<Option<u32>> {
         let mut total: u32 = 0;
-        // SAFETY: geldige handle van een open File; null-buffer met grootte 0 is toegelaten.
+        // SAFETY: valid handle of an open File; a null buffer of size 0 is allowed.
         let ok = unsafe {
             PeekNamedPipe(
                 s.as_raw_handle() as *mut c_void,
@@ -117,7 +117,7 @@ mod imp {
         }
     }
 
-    /// Een File heeft geen read-timeout: wacht met PeekNamedPipe tot er data is.
+    /// A File has no read timeout: wait with PeekNamedPipe until data is available.
     pub fn wait_readable(s: &mut Stream, timeout: Duration) -> io::Result<()> {
         let end = Instant::now() + timeout;
         loop {

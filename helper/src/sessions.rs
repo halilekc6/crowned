@@ -1,25 +1,42 @@
-//! Meerdere Claude Code-sessies tegelijk: elke sessie schrijft `session-<id>.json` in de
-//! datamap; de helper voegt de levende sessies samen tot één status voor Discord.
+//! Multiple Claude Code sessions at once: each session writes `session-<id>.json` in the
+//! data directory; the helper merges the live sessions into one status for Discord.
 use crate::presence;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// Een sessie telt als levend zolang haar bestand minder dan 60 s oud is (heartbeat: 15 s).
+/// A session counts as alive as long as its file is less than 60 s old (heartbeat: 15 s).
 pub const ALIVE_MS: u64 = 60_000;
+
+/// Plausible `since`: positive and at most this far in the future (clock skew).
+const MAX_FUTURE_MS: u64 = 5 * 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub details: String,
-    pub started_at: u64,
+    /// Start of the current phase (validated); falls back to the session start.
+    pub since: u64,
+    /// Raw model from the file; validated in `aggregate`.
+    pub model: Option<String>,
     pub age_ms: u64,
 }
 
-/// Voorrang bij meerdere sessies: Working > Thinking > Waiting for you > Session started.
+/// The merged status that goes to Discord.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merged {
+    pub details: &'static str,
+    pub since: u64,
+    pub model: Option<String>,
+}
+
+/// Priority with multiple sessions: any work category (incl. legacy Working) > Thinking
+/// > Waiting for you > Session started.
 fn rank(details: &str) -> u8 {
+    if presence::is_work(details) {
+        return 4;
+    }
     match details {
-        "Working" => 4,
         "Thinking" => 3,
         "Waiting for you" => 2,
         "Session started" => 1,
@@ -27,22 +44,26 @@ fn rank(details: &str) -> u8 {
     }
 }
 
-/// Voegt de levende sessies samen: (details, vroegste start). None zonder levende sessie.
-/// Verouderde bestanden en teksten buiten de whitelist tellen niet mee.
-pub fn aggregate(entries: &[Entry]) -> Option<(&'static str, u64)> {
-    let alive: Vec<(&'static str, u64)> = entries
+/// Merges the live sessions: the highest-ranked one wins, ties go to the most recent `since`.
+/// Its details, since and model are used. None without a live session.
+/// Stale files and strings outside the whitelist do not count.
+pub fn aggregate(entries: &[Entry]) -> Option<Merged> {
+    entries
         .iter()
         .filter(|e| e.age_ms <= ALIVE_MS)
-        .filter_map(|e| presence::allowed(&e.details).map(|d| (d, e.started_at)))
-        .collect();
-    let best = alive.iter().map(|(d, _)| *d).max_by_key(|d| rank(d))?;
-    let start = alive.iter().map(|(_, s)| *s).min()?;
-    Some((best, start))
+        .filter_map(|e| presence::allowed(&e.details).map(|d| (d, e)))
+        .max_by_key(|(d, e)| (rank(d), e.since))
+        .map(|(details, e)| Merged {
+            details,
+            since: e.since,
+            model: e.model.as_deref().and_then(presence::valid_model),
+        })
 }
 
-/// Leest alle `session-*.json` uit de datamap. Kapotte of onleesbare bestanden worden overgeslagen.
+/// Reads all `session-*.json` from the data directory. Broken or unreadable files are skipped.
 pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    let now_ms = now.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut out = Vec::new();
     for item in rd.flatten() {
         let name = item.file_name();
@@ -52,7 +73,10 @@ pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
         }
         let Ok(text) = fs::read_to_string(item.path()) else { continue };
         let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-        let (Some(details), Some(started_at)) = (v["details"].as_str(), v["startedAt"].as_u64()) else { continue };
+        let Some(details) = v["details"].as_str() else { continue };
+        let plausible = |t: u64| t > 0 && t <= now_ms.saturating_add(MAX_FUTURE_MS);
+        let since = v["since"].as_u64().filter(|t| plausible(*t));
+        let Some(since) = since.or_else(|| v["startedAt"].as_u64()) else { continue };
         let age_ms = item
             .metadata()
             .and_then(|m| m.modified())
@@ -60,7 +84,7 @@ pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
             .and_then(|m| now.duration_since(m).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        out.push(Entry { details: details.to_string(), started_at, age_ms });
+        out.push(Entry { details: details.to_string(), since, model: v["model"].as_str().map(str::to_string), age_ms });
     }
     out
 }
@@ -69,8 +93,16 @@ pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
 mod tests {
     use super::*;
 
-    fn e(details: &str, started_at: u64, age_ms: u64) -> Entry {
-        Entry { details: details.into(), started_at, age_ms }
+    fn e(details: &str, since: u64, age_ms: u64) -> Entry {
+        Entry { details: details.into(), since, model: None, age_ms }
+    }
+
+    fn em(details: &str, since: u64, model: &str) -> Entry {
+        Entry { details: details.into(), since, model: Some(model.into()), age_ms: 0 }
+    }
+
+    fn pair(m: Option<Merged>) -> Option<(&'static str, u64)> {
+        m.map(|m| (m.details, m.since))
     }
 
     #[test]
@@ -80,29 +112,49 @@ mod tests {
 
     #[test]
     fn stale_session_does_not_count() {
-        assert_eq!(aggregate(&[e("Working", 1, ALIVE_MS + 1)]), None);
-        assert_eq!(aggregate(&[e("Working", 1, ALIVE_MS)]), Some(("Working", 1)));
+        assert_eq!(aggregate(&[e("Writing code", 1, ALIVE_MS + 1)]), None);
+        assert_eq!(pair(aggregate(&[e("Writing code", 1, ALIVE_MS)])), Some(("Writing code", 1)));
     }
 
     #[test]
     fn text_outside_whitelist_does_not_count() {
-        assert_eq!(aggregate(&[e("Gebruikt Bash", 1, 0), e("working", 2, 0)]), None);
-        assert_eq!(aggregate(&[e("Gebruikt Bash", 1, 0), e("Thinking", 5, 0)]), Some(("Thinking", 5)));
+        assert_eq!(aggregate(&[e("Used Bash", 1, 0), e("working", 2, 0)]), None);
+        assert_eq!(pair(aggregate(&[e("Used Bash", 1, 0), e("Thinking", 5, 0)])), Some(("Thinking", 5)));
     }
 
     #[test]
-    fn precedence_working_thinking_waiting_started() {
-        let all = [e("Session started", 1, 0), e("Waiting for you", 2, 0), e("Thinking", 3, 0), e("Working", 4, 0)];
-        assert_eq!(aggregate(&all).unwrap().0, "Working");
-        assert_eq!(aggregate(&all[..3]).unwrap().0, "Thinking");
-        assert_eq!(aggregate(&all[..2]).unwrap().0, "Waiting for you");
-        assert_eq!(aggregate(&all[..1]).unwrap().0, "Session started");
+    fn precedence_work_thinking_waiting_started() {
+        for work in ["Writing code", "Reading code", "Running commands", "Using tools", "Working"] {
+            let all = [e("Session started", 1, 0), e("Waiting for you", 2, 0), e("Thinking", 3, 0), e(work, 4, 0)];
+            assert_eq!(aggregate(&all).unwrap().details, work);
+        }
+        let all = [e("Session started", 1, 0), e("Waiting for you", 2, 0), e("Thinking", 3, 0)];
+        assert_eq!(aggregate(&all).unwrap().details, "Thinking");
+        assert_eq!(aggregate(&all[..2]).unwrap().details, "Waiting for you");
+        assert_eq!(aggregate(&all[..1]).unwrap().details, "Session started");
     }
 
     #[test]
-    fn start_is_earliest_of_alive_sessions() {
-        let all = [e("Working", 500, 0), e("Thinking", 100, 0), e("Working", 50, ALIVE_MS + 1)];
-        assert_eq!(aggregate(&all), Some(("Working", 100)));
+    fn work_beats_thinking_even_if_older() {
+        let all = [e("Thinking", 900, 0), e("Planning", 100, 0)];
+        assert_eq!(pair(aggregate(&all)), Some(("Planning", 100)));
+    }
+
+    #[test]
+    fn tie_goes_to_most_recent_since() {
+        let all = [e("Writing code", 500, 0), e("Reading code", 700, 0), e("Writing code", 900, ALIVE_MS + 1)];
+        assert_eq!(pair(aggregate(&all)), Some(("Reading code", 700)));
+        let all = [e("Waiting for you", 10, 0), e("Waiting for you", 20, 0)];
+        assert_eq!(pair(aggregate(&all)), Some(("Waiting for you", 20)));
+    }
+
+    #[test]
+    fn model_comes_from_the_winning_session_and_is_validated() {
+        let all = [em("Thinking", 100, "Sonnet 5"), em("Writing code", 50, "Opus 5.5")];
+        assert_eq!(aggregate(&all).unwrap().model.as_deref(), Some("Opus 5.5"));
+        let all = [em("Writing code", 50, "Opus 5.5 (1M)"), em("Thinking", 100, "Sonnet 5")];
+        assert_eq!(aggregate(&all).unwrap().model, None);
+        assert_eq!(aggregate(&[e("Thinking", 1, 0)]).unwrap().model, None);
     }
 
     #[test]
@@ -111,13 +163,33 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("session-a.json"), r#"{"details":"Working","startedAt":7}"#).unwrap();
-        fs::write(dir.join("session-b.json"), "{ kapot").unwrap();
+        fs::write(dir.join("session-b.json"), "{ broken").unwrap();
         fs::write(dir.join("session-c.json"), r#"{"details":"Working"}"#).unwrap();
         fs::write(dir.join("control.json"), r#"{"details":"Working","startedAt":1}"#).unwrap();
         let got = read_dir(&dir, SystemTime::now());
         assert_eq!(got.len(), 1);
-        assert_eq!((got[0].details.as_str(), got[0].started_at), ("Working", 7));
-        assert!(read_dir(&dir.join("bestaat-niet"), SystemTime::now()).is_empty());
+        assert_eq!((got[0].details.as_str(), got[0].since), ("Working", 7));
+        assert!(read_dir(&dir.join("does-not-exist"), SystemTime::now()).is_empty());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn read_dir_validates_since_and_reads_model() {
+        let dir = std::env::temp_dir().join(format!("crw-sess2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        let now_ms = now.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let w = |n: &str, body: String| fs::write(dir.join(format!("session-{n}.json")), body).unwrap();
+        w("ok", format!(r#"{{"details":"Thinking","startedAt":5,"since":{},"model":"Opus 5.5"}}"#, now_ms - 1000));
+        w("zero", r#"{"details":"Thinking","startedAt":5,"since":0}"#.into());
+        w("future", format!(r#"{{"details":"Thinking","startedAt":6,"since":{}}}"#, now_ms + 3_600_000));
+        w("none", r#"{"details":"Thinking","startedAt":8}"#.into());
+        let mut got = read_dir(&dir, now);
+        got.sort_by_key(|g| g.since);
+        let sinces: Vec<u64> = got.iter().map(|g| g.since).collect();
+        assert_eq!(sinces, [5, 6, 8, now_ms - 1000]);
+        assert_eq!(got[3].model.as_deref(), Some("Opus 5.5"));
         fs::remove_dir_all(&dir).ok();
     }
 }

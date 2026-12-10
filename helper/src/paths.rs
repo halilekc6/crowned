@@ -1,4 +1,4 @@
-//! Waar de Discord-client zijn IPC-socket zet, per platform. Zuiver: geen I/O.
+//! Where the Discord client puts its IPC socket, per platform. Pure: no I/O.
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,12 +20,12 @@ impl Os {
     }
 }
 
-/// Mappen waarin Discord op Unix zijn socket kan zetten, in volgorde van voorkeur.
+/// Directories where Discord can put its socket on Unix, in order of preference.
 const UNIX_ENV_VARS: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"];
-/// Submappen voor Discord als Flatpak of Snap (alleen Linux).
+/// Subdirectories for Discord as Flatpak or Snap (Linux only).
 const LINUX_SUBDIRS: [&str; 2] = ["app/com.discordapp.Discord", "snap.discord"];
 
-/// Alle kandidaat-paden voor `discord-ipc-0` t.e.m. `-9`: per map, en binnen een map 0..9.
+/// All candidate paths for `discord-ipc-0` through `-9`: per directory, and 0..9 within a directory.
 pub fn candidate_paths(env: impl Fn(&str) -> Option<String>, os: Os) -> Vec<PathBuf> {
     if os == Os::Windows {
         return (0..10).map(|i| PathBuf::from(format!(r"\\.\pipe\discord-ipc-{i}"))).collect();
@@ -78,7 +78,7 @@ mod tests {
             let got = strs(candidate_paths(env(&[("TMPDIR", tmp)]), Os::Macos));
             assert_eq!(got[0], "/var/folders/ab/T/discord-ipc-0");
             assert_eq!(got[9], "/var/folders/ab/T/discord-ipc-9");
-            assert_eq!(got[10], "/tmp/discord-ipc-0", "/tmp is de laatste terugval");
+            assert_eq!(got[10], "/tmp/discord-ipc-0", "/tmp is the last fallback");
             assert_eq!(got.len(), 20);
         }
     }
@@ -109,7 +109,7 @@ mod tests {
         ] {
             assert!(got.iter().any(|g| g == p), "ontbreekt: {p}");
         }
-        // Gewone map vóór de submappen.
+        // Plain directory before the subdirectories.
         let plain = got.iter().position(|g| g == "/run/user/1000/discord-ipc-0").unwrap();
         let flatpak = got.iter().position(|g| g == "/run/user/1000/app/com.discordapp.Discord/discord-ipc-0").unwrap();
         assert!(plain < flatpak);
@@ -125,7 +125,7 @@ mod tests {
     fn duplicates_and_empty_vars_are_skipped() {
         let e = env(&[("XDG_RUNTIME_DIR", "/tmp/"), ("TMPDIR", "/tmp"), ("TMP", ""), ("TEMP", "  ")]);
         let got = strs(candidate_paths(e, Os::Macos));
-        assert_eq!(got.len(), 10, "alleen /tmp, één keer: {got:?}");
+        assert_eq!(got.len(), 10, "only /tmp, once: {got:?}");
     }
 
     #[test]

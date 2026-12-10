@@ -1,7 +1,7 @@
 # crowned — ontwerp v1
 
 *Discord Rich Presence voor Claude Code. Private by design.*
-Datum: 9 december 2026 · Eigenaar: Halil · Status: ter goedkeuring
+Datum: 9 december 2026 · Eigenaar: Halil · Status: gebouwd, v0.1.0 uitgebracht op 10 december 2026
 
 ---
 
@@ -86,7 +86,7 @@ Communicatie tussen mod en helper: zoals in de spike, via een **statusbestand** 
 
 ### 5.2 De mod (`hooks/register.ts`)
 - Hooks: `session.start`, `turn.start`, `tool.call`, `turn.complete`, plus een command en een render-hook voor de UI.
-- **Helper kiezen:** de mod kiest de binary voor het platform en de architectuur uit `bin/<os>-<arch>/`. Ontbreekt die, dan toont hij één toast: "crowned: geen helper voor dit platform", en doet verder niets.
+- **Helper kiezen:** de mod kiest de binary voor het platform en de architectuur uit `dist/<os>-<arch>/`. Ontbreekt die, dan toont hij één toast: "crowned: no helper for this platform", en doet verder niets.
 - **Faalt nooit hard:** elke hook heeft een `.catch` en geeft altijd `next(e)` terug. Een kapotte helper of een ontbrekende Discord mag een sessie nooit blokkeren.
 - **userConfig** (alles optioneel):
   - `discord_client_id`: standaard Halils app (`1580176540438765642`).
@@ -95,7 +95,7 @@ Communicatie tussen mod en helper: zoals in de spike, via een **statusbestand** 
 
 ### 5.3 Pauzeren
 - Commando: `/presence on`, `/presence off` en `/presence status`.
-- In de Desktop-app en de terminal: een klein `AbovePrompt`-element met "● Discord: live" of "○ Discord: paused" en een knop om te wisselen.
+- *(Geschrapt na v1-test:* het `AbovePrompt`-element met een pauzeknop is weggehaald; de mod laat het scherm met rust en pauzeren gaat alleen via `/presence`.)
 - **Pauze = verbinding sluiten.** De helper verbreekt de socket, en Discord wist de status meteen. Dat is betrouwbaarder dan een lege activity.
 - De keuze blijft bewaard over sessies heen, in `$.store`.
 
@@ -107,7 +107,7 @@ Communicatie tussen mod en helper: zoals in de spike, via een **statusbestand** 
   /plugin install crowned@crowned
   ```
 - **Binaries:**
-  - Een GitHub Action bouwt bij elke tag `v*` de helper voor `darwin-arm64`, `darwin-x64`, `windows-x64` en `linux-x64`, en zet ze in `bin/`.
+  - Een GitHub Action bouwt bij elke tag `v*` de helper voor `darwin-arm64`, `darwin-x64`, `windows-x64` en `linux-x64`, en zet ze in `dist/`.
   - De marketplace wijst naar die tag. Op macOS signeert de linker ad-hoc, en wie via git installeert, krijgt geen quarantaine-vlag.
 - **Later:** indienen bij Anthropics plugin-directory. De pluginnaam `crowned` voldoet aan de naamregel: hij begint niet met `claude-`.
 
@@ -130,11 +130,11 @@ Communicatie tussen mod en helper: zoals in de spike, via een **statusbestand** 
 - **Handmatig:** de echte Discord op macOS, en minstens één run op Windows (in een VM of bij een vriend).
 
 ## 7. Bekende beperkingen (v1)
-- **Twee Claude Code-sessies tegelijk:** elk start een eigen helper. Discord toont de laatst gezette status, en wanneer één sessie stopt, kan de status even verdwijnen tot de andere hem opnieuw zet. Dat wordt gedocumenteerd, en is iets voor v2.
+- **Twee Claude Code-sessies tegelijk:** er draait één helper per computer die alle sessies samenvoegt (voorrang Working > Thinking > Waiting for you > Session started). Sluit de sessie die de helper startte, dan kan de status een paar seconden verdwijnen tot een andere sessie een nieuwe helper start. Staat in de README.
 - Je ziet je eigen knop niet op je profiel. Dat is Discord-gedrag en staat in de README.
 - De appnaam `ClaudeCode` is beschrijvend. Vraagt Discord of Anthropic om iets anders, dan verandert enkel de naam in het portal (bv. `Crowned`), zonder een codewijziging.
 
 ## 8. Wat beslist is en door wie
 - **Door Halil:** de aanpak (mod + helper), de projectnaam `crowned`, de appnaam `ClaudeCode`, alleen Engelse teksten, niets persoonlijks naar Discord, en het robotje met "Made by Halil".
 - **Voorstellen van Claude, nog te bevestigen:** de knoptekst `Get crowned`, `/presence` als commandonaam, pauze = verbinding sluiten, het statusbestand als kanaal, de distributie via een eigen marketplace met binaries per tag, en de beperking bij twee sessies.
-- **Over te laten aan de bouwer:** hoe de mod het pad van zijn plugin-map bepaalt (zie de types van de build), de exacte layout van het AbovePrompt-element, en de structuur van de workflow.
+- **Over te laten aan de bouwer:** hoe de mod het pad van zijn plugin-map bepaalt (zie de types van de build), en de structuur van de workflow.

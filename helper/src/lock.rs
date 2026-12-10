@@ -1,10 +1,10 @@
-//! Eén helper per computer: een lock op een bestand in de datamap.
-//! De lock verdwijnt vanzelf zodra het proces stopt, ook bij een crash.
+//! One helper per computer: a lock on a file in the data directory.
+//! The lock disappears automatically when the process stops, even on a crash.
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
 
-/// Some(file) = wij hebben de lock (houd `file` in leven); None = een andere helper heeft hem.
+/// Some(file) = we hold the lock (keep `file` alive); None = another helper holds it.
 pub fn acquire(path: &Path) -> io::Result<Option<File>> {
     let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
     match f.try_lock() {
@@ -25,10 +25,10 @@ mod tests {
         let path = dir.join("helper.lock");
 
         let a = acquire(&path).unwrap();
-        assert!(a.is_some(), "eerste krijgt de lock");
-        assert!(acquire(&path).unwrap().is_none(), "tweede wordt geweigerd");
+        assert!(a.is_some(), "first one gets the lock");
+        assert!(acquire(&path).unwrap().is_none(), "second one is refused");
         drop(a);
-        assert!(acquire(&path).unwrap().is_some(), "na het loslaten kan het weer");
+        assert!(acquire(&path).unwrap().is_some(), "after release it works again");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

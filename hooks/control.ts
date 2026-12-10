@@ -1,19 +1,20 @@
 import type { EngineInterface } from 'claude-code'
 
-// De pauze leeft op twee plaatsen: $.store (blijft over sessies heen, de mod leest het bij de start)
-// en control.json in de datamap (de helper leest het). Alleen {"paused":true|false} gaat erin.
+// The pause state lives in two places: $.store (persists across sessions, the mod reads it at start)
+// and control.json in the data directory (the helper reads it). Only {"paused":true|false} goes in.
 
-const LIVE_MS = 60_000 // zelfde grens als de helper: een sessiebestand ouder dan 60 s telt niet
+const LIVE_MS = 60_000 // same cutoff as the helper: a session file older than 60 s does not count
 
 export async function writeControl($: EngineInterface, dataDir: string, paused: boolean) {
   try {
     await $.fs.write(`${dataDir}/control.json`, JSON.stringify({ paused }))
-  } catch (err) {
-    $.ui.log(`crowned: control.json schrijven faalde: ${err}`, { to: 'debug' })
+  } catch {
+    // Fixed line only: never log the error, it could contain a path.
+    $.ui.log('crowned: writing control.json failed', { to: 'debug' })
   }
 }
 
-// De pauze zoals een andere sessie hem in control.json zette; undefined als het bestand ontbreekt of kapot is.
+// The pause state as another session wrote it to control.json; undefined if the file is missing or broken.
 export async function readControl($: EngineInterface, dataDir: string): Promise<boolean | undefined> {
   try {
     const raw = await $.fs.read(`${dataDir}/control.json`)
@@ -24,7 +25,7 @@ export async function readControl($: EngineInterface, dataDir: string): Promise<
   }
 }
 
-// Het aantal levende sessies, voor `/presence status`.
+// The number of live sessions, for `/presence status`.
 export async function countLive($: EngineInterface, dataDir: string): Promise<number> {
   try {
     const now = await $.clock.now()

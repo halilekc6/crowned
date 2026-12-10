@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-// Het statusbestand mag alleen een van de vier vaste teksten en een starttijd bevatten.
-test('a tool call with a sensitive argument only writes "Working"', async ($, on) => {
+// The status file may only contain whitelisted strings, timestamps and a model label.
+test('a tool call with a sensitive argument only writes a category', async ($, on) => {
   const writes: string[] = []
   // Nothing sits beneath the plugin: each hook here stands for the engine.
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -21,6 +21,7 @@ test('a tool call with a sensitive argument only writes "Working"', async ($, on
     writes.push(JSON.stringify(e))
     return { value: undefined }
   })
+  on('session.model', () => ({ value: 'claude-opus-5-5[1m]' }))
   on('tool.call', () => ({ result: {} }))
 
   await $.session.start({ cwd: '/Users/x/secret-project', surface: 'terminal', isInteractive: true })
@@ -29,13 +30,14 @@ test('a tool call with a sensitive argument only writes "Working"', async ($, on
   expect(writes.length).toBeGreaterThan(1)
   const last = writes[writes.length - 1]!
   expect(last).toContain('/data/session-abc-123.json')
-  expect(last).toContain('Working')
+  expect(last).toContain('Running commands')
+  expect(last).toContain('Opus 5.5')
   for (const secret of ['secret', 'project-x', 'notes', 'Bash', 'cat ']) {
     for (const w of writes) expect(w).not.toContain(secret)
   }
 })
 
-// Op een platform zonder helper: precies één toast, en de hooks lopen gewoon door.
+// On a platform without a helper: exactly one toast, and the hooks just keep running.
 test('wsl gives one toast and the hooks keep running', async ($, on) => {
   const toasts: string[] = []
   let writes = 0

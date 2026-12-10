@@ -1,4 +1,4 @@
-//! Nep-Discord voor integratietests: een Unix-socket die zich als de Discord-client gedraagt.
+//! Fake Discord for integration tests: a Unix socket that behaves like the Discord client.
 #![allow(dead_code)]
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -22,9 +22,9 @@ pub enum Event {
     Handshake(Value),
     Activity(Value),
     Pong(Value),
-    /// De helper heeft de verbinding gesloten (EOF aan onze kant).
+    /// The helper closed the connection (EOF on our side).
     Closed,
-    /// Elk ruw frame dat binnenkwam, als tekst (voor privacy-checks).
+    /// Every raw frame that arrived, as text (for privacy checks).
     Raw(String),
 }
 
@@ -46,7 +46,7 @@ fn read_frame(s: &mut UnixStream) -> std::io::Result<(u32, Vec<u8>)> {
     Ok((op, body))
 }
 
-/// Unieke, korte map (Unix-socketpaden mogen niet lang zijn).
+/// Unique, short directory (Unix socket paths must not be long).
 pub fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
@@ -60,9 +60,9 @@ pub struct FakeDiscord {
     pub dir: PathBuf,
     events: Receiver<Event>,
     current: Arc<Mutex<Option<UnixStream>>>,
-    /// Stuur vóór elk SET_ACTIVITY-antwoord eerst een PING (zoals Discord soms doet).
+    /// Send a PING before every SET_ACTIVITY reply (as Discord sometimes does).
     pub ping_before_reply: Arc<AtomicBool>,
-    /// Antwoord op SET_ACTIVITY met een Discord-fout (evt ERROR, code 4000).
+    /// Reply to SET_ACTIVITY with a Discord error (evt ERROR, code 4000).
     pub error_reply: Arc<AtomicBool>,
 }
 
@@ -90,7 +90,7 @@ impl FakeDiscord {
         FakeDiscord { dir, events: rx, current, ping_before_reply, error_reply }
     }
 
-    /// Wacht op het eerste event dat aan `pred` voldoet; andere events worden overgeslagen.
+    /// Waits for the first event that satisfies `pred`; other events are skipped.
     pub fn wait_for(&self, timeout: Duration, pred: impl Fn(&Event) -> bool) -> Option<Event> {
         let end = Instant::now() + timeout;
         loop {
@@ -103,7 +103,7 @@ impl FakeDiscord {
         }
     }
 
-    /// Alle events die binnen `d` binnenkomen.
+    /// All events that arrive within `d`.
     pub fn collect_for(&self, d: Duration) -> Vec<Event> {
         let end = Instant::now() + d;
         let mut out = Vec::new();
@@ -128,34 +128,43 @@ impl FakeDiscord {
 
     pub fn send_ping(&self, payload: &Value) {
         let mut guard = self.current.lock().unwrap();
-        let s = guard.as_mut().expect("geen verbinding");
+        let s = guard.as_mut().expect("no connection");
         write_frame(s, OP_PING, payload).unwrap();
     }
 
-    /// De datamap van de helper (zelfde map als de nep-socket).
+    /// The helper's data directory (same directory as the fake socket).
     pub fn data_dir(&self) -> PathBuf {
         self.dir.clone()
     }
 
-    /// Schrijft `session-<id>.json` zoals de mod dat doet.
+    /// Writes `session-<id>.json` the way the mod does.
     pub fn write_session(&self, id: &str, details: &str, started_at: u64) {
         let body = json!({ "details": details, "startedAt": started_at }).to_string();
         fs::write(self.dir.join(format!("session-{id}.json")), body).unwrap();
     }
 
-    /// Zoals write_session, maar het bestand lijkt `age_secs` seconden geleden bijgewerkt.
+    /// Writes a session the way the current mod does: with `since` and an optional model.
+    pub fn write_session_full(&self, id: &str, details: &str, started_at: u64, since: u64, model: Option<&str>) {
+        let mut body = json!({ "details": details, "startedAt": started_at, "since": since });
+        if let Some(m) = model {
+            body["model"] = json!(m);
+        }
+        fs::write(self.dir.join(format!("session-{id}.json")), body.to_string()).unwrap();
+    }
+
+    /// Like write_session, but the file looks as if it was updated `age_secs` seconds ago.
     pub fn write_session_aged(&self, id: &str, details: &str, started_at: u64, age_secs: u64) {
         self.write_session(id, details, started_at);
         let f = fs::OpenOptions::new().write(true).open(self.dir.join(format!("session-{id}.json"))).unwrap();
         f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs)).unwrap();
     }
 
-    /// Schrijft `control.json` zoals de mod dat doet.
+    /// Writes `control.json` the way the mod does.
     pub fn write_control(&self, paused: bool) {
         fs::write(self.dir.join("control.json"), json!({ "paused": paused }).to_string()).unwrap();
     }
 
-    /// Eén sessie met vaste starttijd.
+    /// One session with a fixed start time.
     pub fn write_status(&self, details: &str) {
         self.write_session("main", details, 1000);
     }
@@ -194,7 +203,7 @@ fn serve(mut s: UnixStream, tx: Sender<Event>, ping_before_reply: Arc<AtomicBool
     let _ = tx.send(Event::Closed);
 }
 
-/// De helper als kindproces; wordt gestopt zodra de waarde verdwijnt (Drop).
+/// The helper as a child process; stopped as soon as the value goes away (Drop).
 pub struct Helper {
     child: Child,
     stderr: Arc<Mutex<String>>,
@@ -205,14 +214,14 @@ impl Helper {
         Self::start_in(&fake.dir, &fake.data_dir(), image_key)
     }
 
-    /// `tmpdir` is waar de nep-socket staat, `data_dir` de datamap met sessiebestanden en lock.
+    /// `tmpdir` is where the fake socket lives, `data_dir` the data directory with session files and lock.
     pub fn start_in(tmpdir: &Path, data_dir: &Path, image_key: &str) -> Helper {
         let mut child = Command::new(env!("CARGO_BIN_EXE_crowned-helper"))
             .args(["123456", data_dir.to_str().unwrap(), image_key])
-            // Zonder levende sessies stopt de helper in de tests snel.
+            // Without live sessions the helper stops quickly in tests.
             .env("CROWNED_IDLE_MS", "2000")
             .env("TMPDIR", tmpdir)
-            // Alleen de nep-Discord mag gevonden worden, nooit een echte.
+            // Only the fake Discord may be found, never a real one.
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("TMP")
             .env_remove("TEMP")
