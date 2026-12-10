@@ -7,7 +7,7 @@
     {
       "name": "crowned",
       "source": "./",
-      "description": "Discord Rich Presence voor Claude Code. Private by design."
+      "description": "Discord Rich Presence for Claude Code. Private by design."
     }
   ]
 }

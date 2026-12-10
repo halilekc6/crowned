@@ -57,6 +57,6 @@ test('wsl gives one toast and the hooks keep running', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'ls' })
 
   expect(toasts.length).toBe(1)
-  expect(toasts[0]!).toContain('geen helper voor dit platform')
+  expect(toasts[0]!).toContain('no helper for this platform')
   expect(writes).toBe(0)
 })

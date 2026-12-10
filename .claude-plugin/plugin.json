@@ -1,18 +1,18 @@
 {
   "name": "crowned",
   "version": "0.1.0",
-  "description": "Discord Rich Presence voor Claude Code. Private by design: Discord ziet alleen vaste teksten.",
+  "description": "Discord Rich Presence for Claude Code. Private by design: Discord only ever sees fixed texts.",
   "userConfig": {
     "discord_client_id": {
       "type": "string",
       "title": "Discord Application ID",
-      "description": "Standaard: de app van crowned. Wie een eigen ID instelt, gebruikt zijn eigen asset-key.",
+      "description": "Default: the crowned app. If you set your own ID, you also need to use your own asset key.",
       "default": "1580176540438765642"
     },
     "large_image_key": {
       "type": "string",
-      "title": "Asset key van de grote afbeelding",
-      "description": "Naam van de afbeelding in het Developer Portal van de gebruikte app",
+      "title": "Large image asset key",
+      "description": "Name of the image in the Developer Portal of the app you use",
       "default": "mascot_pixel"
     }
   }

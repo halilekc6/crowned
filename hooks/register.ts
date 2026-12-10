@@ -44,7 +44,7 @@ async function superviseHelper($: EngineInterface, bin: string, argv: string[], 
       for await (const { text } of child) $.ui.log(`helper: ${text.trimEnd()}`, { to: 'debug' })
       code = (await child.result).code
     } catch (err) {
-      $.ui.toast('crowned: de helper kon niet starten')
+      $.ui.toast('crowned: could not start the helper')
       $.ui.log(`crowned: spawn faalde: ${err}`, { to: 'debug' })
       return
     }
@@ -74,7 +74,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     const bin = await pickHelper($)
     if (!bin) {
-      $.ui.toast('crowned: geen helper voor dit platform')
+      $.ui.toast('crowned: no helper for this platform')
       return started
     }
     if (!clientId) return started
