@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>crowned · Flex your Claude Code sessions on Discord</title>
+<meta name="description" content="An animated Discord status for Claude Code with streaks, crowns and a yearly Wrapped card. Nothing private ever leaves your machine.">
+<meta property="og:title" content="crowned · Flex your Claude Code sessions on Discord. Leak nothing.">
+<meta property="og:description" content="Animated status, streaks, crowns and Claude Code Wrapped. Two-command install. Provably private.">
+<meta property="og:image" content="https://raw.githubusercontent.com/halilekc6/crowned/main/docs/wrapped-sample.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { --bg:#14102a; --panel:#221c42; --gold:#ffc83d; --orange:#ff8029; --text:#f5f5fa; --muted:#9692b2; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font-size: clamp(36px, 7vw, 64px); margin: 0; color: var(--gold); letter-spacing: 2px; image-rendering: pixelated; }
+  .tag { font-size: clamp(18px, 3vw, 24px); margin: 8px 0 24px; }
+  .tag b { color: var(--gold); }
+  p.lead { color: var(--muted); max-width: 680px; }
+  .install { background: var(--panel); border: 2px solid var(--gold); padding: 16px 20px; margin: 28px 0; position: relative; }
+  .install pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+  .install button { position: absolute; top: 12px; right: 12px; background: var(--gold); color: var(--bg); border: 0; padding: 6px 12px; font: inherit; font-weight: bold; cursor: pointer; }
+  .install button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .robots { display: flex; gap: 16px; flex-wrap: wrap; margin: 32px 0; }
+  .robot { background: var(--panel); padding: 12px; text-align: center; width: 140px; }
+  .robot img { width: 96px; height: 96px; image-rendering: pixelated; display: block; margin: 0 auto 8px; }
+  .robot span { font-size: 13px; color: var(--muted); }
+  h2 { color: var(--gold); margin-top: 56px; font-size: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); padding: 20px; }
+  .card h3 { margin: 0 0 8px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  img.wide { width: 100%; height: auto; image-rendering: pixelated; border: 2px solid var(--gold); }
+  .badges { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+  .badges img { width: 48px; height: 48px; image-rendering: pixelated; }
+  code { color: var(--gold); }
+  a { color: var(--gold); }
+  footer { margin-top: 64px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>👑 crowned</h1>
+  <p class="tag"><b>Flex</b> your Claude Code sessions on Discord. <b>Leak nothing.</b></p>
+  <p class="lead">An animated robot on your Discord profile shows what Claude is doing right now. Build streaks, unlock crowns and get your yearly Wrapped card. Discord only ever gets fixed texts and numbers: never your code, files, prompts or project names.</p>
+
+  <div class="install">
+    <button type="button" id="copy" aria-label="Copy the install commands">Copy</button>
+<pre id="cmd">/plugin marketplace add halilekc6/crowned
+/plugin install crowned@crowned</pre>
+  </div>
+  <p class="lead">Two slash commands in Claude Code. No Node, no config editing. macOS, Windows and Linux.</p>
+
+  <div class="robots" aria-label="The animated robot for each status">
+    <div class="robot"><img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/thinking.gif" alt="Robot thinking"><span>Thinking</span></div>
+    <div class="robot"><img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/writing.gif" alt="Robot writing code"><span>Writing code</span></div>
+    <div class="robot"><img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/agents.gif" alt="Robot running agents"><span>Running agents</span></div>
+    <div class="robot"><img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/web.gif" alt="Robot browsing the web"><span>Browsing the web</span></div>
+    <div class="robot"><img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/waiting.gif" alt="Robot waiting for you"><span>Waiting for you</span></div>
+  </div>
+
+  <h2>Why people pick crowned</h2>
+  <div class="grid">
+    <div class="card"><h3>🔒 Provably private</h3><p>11 fixed status texts, checked twice: by the mod's types and again by the Rust helper. <code>/presence preview</code> shows the exact payload.</p></div>
+    <div class="card"><h3>🔥 Streaks &amp; crowns</h3><p>Keep your day streak alive and unlock 8 crowns. Your streak or rarest crown shows as a badge on your card.</p></div>
+    <div class="card"><h3>📊 Claude Code Wrapped</h3><p><code>/presence wrapped</code> draws your year as a pixel-art card on your own computer. You decide whether to post it.</p></div>
+    <div class="card"><h3>⚡ Native plugin</h3><p>Installs like any Claude Code plugin. Works in the terminal and in the desktop app's Code tab.</p></div>
+    <div class="card"><h3>🎥 Stream-safe</h3><p><code>/presence off</code> hides everything instantly and stays off until you turn it back on.</p></div>
+    <div class="card"><h3>🔗 Your own button</h3><p>Add "Watch on Twitch" or your portfolio as a second button next to <code>Get crowned</code>.</p></div>
+  </div>
+
+  <h2>Your year, as a card</h2>
+  <img class="wide" src="wrapped-sample.png" alt="A sample Claude Code Wrapped card with prompts, tool calls, subagents, sessions, hours, active days, day streak, longest session, favourite model and crowns" width="1200" height="675">
+
+  <h2>Crowns to unlock</h2>
+  <p class="lead">First Crown · Night Owl · 3-Day Streak · Agent Commander · Marathon · 7-Day Streak · Thousand Prompts · 30-Day Streak</p>
+  <div class="badges">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/crown.png" alt="Crown badge">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/flame.png" alt="Streak flame badge">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/owl.png" alt="Night Owl badge">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/agents.png" alt="Agent Commander badge">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/marathon.png" alt="Marathon badge">
+    <img src="https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/thousand.png" alt="Thousand Prompts badge">
+  </div>
+
+  <footer>Open source, MIT. <a href="https://github.com/halilekc6/crowned">github.com/halilekc6/crowned</a> · Made by Halil</footer>
+</main>
+<script>
+  document.getElementById('copy').addEventListener('click', async (e) => {
+    try { await navigator.clipboard.writeText(document.getElementById('cmd').textContent); e.target.textContent = 'Copied!'; }
+    catch { e.target.textContent = 'Select & copy'; }
+    setTimeout(() => (e.target.textContent = 'Copy'), 1800);
+  });
+</script>
+</body>
+</html>

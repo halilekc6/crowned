@@ -2,6 +2,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import { countLive, readControl, writeControl } from './control'
 import { helperRelPath } from './helper-path'
 import { type Details, modelLabel, toolDetails } from './activity'
+import {
+  CROWNS, type CrownId, type Delta, activeDays, applyDelta, badge, cleanTally, crownName, dayKey, earned, emptyDelta,
+  mergeDelta, streak, topModel, wrappedText,
+} from './tally'
 
 // crowned: Discord Rich Presence for Claude Code.
 // The mod has no sockets, so it writes its status to a file in the plugin's data directory;
@@ -15,7 +19,20 @@ const HEARTBEAT_MS = 15_000
 
 // Opt-in session counters: plain numbers only.
 type Stats = { prompts: number; tools: number; agents: number }
-type Status = { details: Details; startedAt: number; since: number; model?: string; stats?: Stats }
+type Badge = { crown?: CrownId; streak?: number }
+type Button = { label: string; url: string }
+type Status = {
+  details: Details; startedAt: number; since: number; model?: string; stats?: Stats; badge?: Badge; button?: Button
+}
+
+// Optional second button from the user's own config: up to 32 characters, https only. The helper checks again.
+export function userButton(label: unknown, url: unknown): Button | undefined {
+  const l = String(label ?? '').trim()
+  const u = String(url ?? '').trim()
+  if (!l || !u || l.length > 32 || u.length > 512 || /[\u0000-\u001f]/.test(l)) return undefined
+  if (!/^https:\/\/[^\s/?#]+\.[^\s]*$/i.test(u)) return undefined
+  return { label: l, url: u }
+}
 
 // Writes the status; a failure here must never block Claude Code.
 async function setStatus($: EngineInterface, path: string | undefined, status: Status) {
@@ -89,6 +106,15 @@ type State = {
   model?: string
   showStats: boolean
   stats: Stats
+  showCrowns: boolean
+  button?: Button
+  badge?: Badge
+  // Local year tally (never sent): what this session added since the last flush.
+  delta: Delta
+  activeMs: number // turn time not yet moved into delta.activeMinutes
+  sessionAgents: number
+  beats: number
+  bin?: string
   current: Details
   ended: boolean
   beat?: { cancel: () => void }
@@ -101,6 +127,11 @@ const S: State = {
   since: 0,
   showStats: false,
   stats: { prompts: 0, tools: 0, agents: 0 },
+  showCrowns: true,
+  delta: emptyDelta(),
+  activeMs: 0,
+  sessionAgents: 0,
+  beats: 0,
   current: 'Session started',
   ended: false,
 }
@@ -112,7 +143,47 @@ function status(): Status {
     since: S.since,
     ...(S.model ? { model: S.model } : {}),
     ...(S.showStats ? { stats: { ...S.stats } } : {}),
+    ...(S.showCrowns && S.badge ? { badge: { ...S.badge } } : {}),
+    ...(S.button ? { button: { ...S.button } } : {}),
   }
+}
+
+// Moves this session's delta into the stored year tally, unlocks crowns and refreshes the badge.
+// Read-modify-write with deltas, so several sessions at once only add up. Never throws.
+async function flushTally($: EngineInterface) {
+  // Take this session's delta out before any await, so counts made meanwhile go into a fresh one.
+  const d = S.delta
+  S.delta = emptyDelta()
+  try {
+    const now = await $.clock.now()
+    const whole = Math.floor(S.activeMs / 60_000)
+    d.activeMinutes += whole
+    S.activeMs -= whole * 60_000
+    if (S.startedAt) d.longestSessionMin = Math.max(d.longestSessionMin, Math.floor((now - S.startedAt) / 60_000))
+    d.maxSessionAgents = Math.max(d.maxSessionAgents, S.sessionAgents)
+    const year = new Date(now).getFullYear()
+    const t = applyDelta(cleanTally(await $.store.get('tally').catch(() => undefined)), d, year)
+    const st = streak(t.days, dayKey(now))
+    const crowns = earned(t, year, st)
+    const fresh = crowns.filter(c => !t.crowns.includes(c))
+    t.crowns = crowns
+    await $.store.set('tally', t)
+    S.badge = badge(crowns, st)
+    if (S.showCrowns) for (const c of fresh) $.ui.toast(`👑 crowned: new crown unlocked · ${crownName(c)}`)
+  } catch {
+    S.delta = mergeDelta(d, S.delta) // not saved: keep it for the next flush
+    $.ui.log('crowned: updating the tally failed', { to: 'debug' })
+  }
+}
+
+// Counts the session once, even when a reload of the mod runs session.start again.
+async function countSession($: EngineInterface, id: string, now: number) {
+  const seen = await $.store.get('counted').catch(() => undefined)
+  const list = Array.isArray(seen) ? seen.filter((v): v is string => typeof v === 'string') : []
+  if (list.includes(id)) return
+  await $.store.set('counted', [...list, id].slice(-50)).catch(() => {})
+  S.delta.sessions++
+  S.delta.days.push(dayKey(now))
 }
 
 function isEnded(): boolean {
@@ -128,6 +199,7 @@ async function init($: EngineInterface, initial: Details) {
       return
     }
     if (!S.clientId) return
+    S.bin = bin
 
     const dataDir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
     if (!dataDir) return
@@ -137,13 +209,15 @@ async function init($: EngineInterface, initial: Details) {
     await writeControl($, dataDir, storedPause)
     if (storedPause) $.ui.toast('crowned is paused · /presence on to show your status on Discord')
     await $.command
-      .register({ name: 'presence', description: 'Pause or resume Discord presence', argumentHint: 'on|off|status|preview' })
+      .register({ name: 'presence', description: 'Discord presence: pause, preview, your crowns and your year', argumentHint: 'on|off|status|preview|crowns|wrapped' })
       .catch(() => {})
     const id = (await $.session.id()).replace(/[^A-Za-z0-9_-]/g, '')
     S.statusPath = `${dataDir}/session-${id}.json`
     S.startedAt = await $.clock.now()
     S.since = S.startedAt
     S.current = initial
+    await countSession($, id, S.startedAt)
+    await flushTally($)
     await setStatus($, S.statusPath, status())
     // Start the helper first, so nothing below can keep it from starting.
     // Deliberately not awaited: the loop keeps running after this hook.
@@ -151,6 +225,8 @@ async function init($: EngineInterface, initial: Details) {
 
     // Heartbeat: to the helper, a file older than 60 s means a dead session.
     S.beat = $.clock.every(HEARTBEAT_MS, async () => {
+      // Every 4th beat (about a minute), save the tally so a long turn or a crash loses little.
+      if (++S.beats % 4 === 0) await flushTally($)
       await setStatus($, S.statusPath, status())
     })
     S.model = await readModel($)
@@ -183,9 +259,49 @@ function preview(now: number): string {
     `  state:   ${state}`,
     `  image:   ${image}`,
     `  hover:   Made by Halil${st.stats ? ` · ${dur} session` : ''}`,
+    ...(st.badge?.streak ? [`  badge:   streak flame (👑 ${st.badge.streak}-day streak)`] : []),
+    ...(st.badge?.crown ? [`  badge:   ${crownName(st.badge.crown)}`] : []),
     '  button:  Get crowned',
+    ...(st.button ? [`  button:  ${st.button.label} (${st.button.url})`] : []),
     'Nothing else is sent.',
   ].join('\n')
+}
+
+// The stored tally after saving this session's part, with today's streak.
+async function currentTally($: EngineInterface) {
+  await flushTally($)
+  const now = await $.clock.now()
+  const t = cleanTally(await $.store.get('tally').catch(() => undefined))
+  return { t, now, year: new Date(now).getFullYear(), st: streak(t.days, dayKey(now)) }
+}
+
+async function crownsText($: EngineInterface): Promise<string> {
+  const { t, year, st } = await currentTally($)
+  const have = earned(t, year, st)
+  const lines = CROWNS.map(c => `  ${have.includes(c.id) ? '👑' : '· '} ${c.name.padEnd(17)} ${c.how}`)
+  return [`Your crowns (${have.length}/${CROWNS.length}) · current streak ${st} day${st === 1 ? '' : 's'}`, ...lines,
+    S.showCrowns ? 'Discord shows your streak (2+ days) or your rarest crown as a small badge.' : 'Crown badges are off (show_crowns).'].join('\n')
+}
+
+// /presence wrapped: the recap as text, plus a PNG card the helper draws on this computer.
+async function wrapped($: EngineInterface): Promise<string> {
+  const { t, year, st } = await currentTally($)
+  const text = wrappedText(t, year, st)
+  const y = t.years[String(year)]
+  if (!y || !S.bin || !S.dataDir) return text
+  const argv = [
+    S.bin, 'card', S.dataDir, String(year), String(y.sessions), String(y.prompts), String(y.tools), String(y.agents),
+    String(Math.round(y.activeMinutes / 60)), String(activeDays(t, year)), String(st), String(y.longestSessionMin),
+    String(earned(t, year, st).length), topModel(y) ?? '-',
+  ]
+  try {
+    const r = await $.process.run(argv)
+    const path = r.stdout.trim()
+    if (r.exitCode === 0 && path) return `${text}\n\nYour card is saved at ${path}\nPost it if you like: only you decide where it goes.`
+  } catch {
+    $.ui.log('crowned: drawing the card failed', { to: 'debug' })
+  }
+  return `${text}\n\n(The image card needs the crowned v0.4 helper; update the plugin to get it.)`
 }
 
 // Starts once per module life; concurrent callers share the same promise.
@@ -200,6 +316,8 @@ export const register: Register = (on, options) => {
   S.imageKey = String(options.large_image_key ?? '')
   // On by default; numbers only. Off when the user sets it to false.
   S.showStats = !(options.show_session_stats === false || options.show_session_stats === 'false')
+  S.showCrowns = !(options.show_crowns === false || options.show_crowns === 'false')
+  S.button = userButton(options.button_label, options.button_url)
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -207,6 +325,9 @@ export const register: Register = (on, options) => {
       S.ended = false // a new session in the same module after session.end: start over
       S.started = undefined
       S.stats = { prompts: 0, tools: 0, agents: 0 }
+      S.delta = emptyDelta()
+      S.activeMs = 0
+      S.sessionAgents = 0
     }
     await ensureStarted($, 'Session started')
     return result
@@ -219,7 +340,11 @@ export const register: Register = (on, options) => {
       await savePause($, S.dataDir, arg === 'off')
     } else if (arg === 'preview') {
       return { text: preview(await $.clock.now()) }
-    } else if (arg !== 'status' && arg !== '') return { text: 'Usage: /presence on | off | status | preview' }
+    } else if (arg === 'crowns') {
+      return { text: await crownsText($) }
+    } else if (arg === 'wrapped') {
+      return { text: await wrapped($) }
+    } else if (arg !== 'status' && arg !== '') return { text: 'Usage: /presence on | off | status | preview | crowns | wrapped' }
     const live = S.dataDir ? await countLive($, S.dataDir) : 0
     const state = S.dataDir && (await readControl($, S.dataDir)) === true ? 'paused' : 'live'
     return { text: `Discord presence is ${state} (${live} active session${live === 1 ? '' : 's'})` }
@@ -232,7 +357,13 @@ export const register: Register = (on, options) => {
       S.current = 'Thinking'
       S.stats.prompts++
       S.since = await $.clock.now()
+      const at = new Date(S.since)
+      S.delta.prompts++
+      S.delta.weekdays[at.getDay()]!++
+      if (at.getHours() < 5) S.delta.nightTurns++
+      S.delta.days.push(dayKey(S.since))
       S.model = await readModel($)
+      if (S.model) S.delta.models[S.model] = (S.delta.models[S.model] ?? 0) + 1
       await setStatus($, S.statusPath, status())
     }
     return next(e)
@@ -243,7 +374,13 @@ export const register: Register = (on, options) => {
     await ensureStarted($, details)
     S.current = details // `since` stays: the timer counts the whole turn
     S.stats.tools++
-    if (e.tool === 'Agent') S.stats.agents++ // a new subagent; only the name is compared
+    S.delta.tools++
+    if (e.tool === 'Agent') {
+      // a new subagent; only the name is compared
+      S.stats.agents++
+      S.delta.agents++
+      S.sessionAgents++
+    }
     await setStatus($, S.statusPath, status())
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -252,8 +389,12 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     await ensureStarted($, 'Waiting for you')
     if (e.agentId === undefined) {
+      const now = await $.clock.now()
+      // Turn time counts as "hours with Claude"; one turn counts for at most 3 hours.
+      if (S.current !== 'Waiting for you' && S.since) S.activeMs += Math.min(Math.max(0, now - S.since), 3 * 3_600_000)
       S.current = 'Waiting for you'
-      S.since = await $.clock.now()
+      S.since = now
+      await flushTally($)
       await setStatus($, S.statusPath, status())
     }
     return done
@@ -264,6 +405,7 @@ export const register: Register = (on, options) => {
     if (e.reason !== 'clear') {
       S.ended = true
       S.beat?.cancel()
+      if (S.started) await flushTally($)
       if (S.statusPath) await $.fs.remove(S.statusPath).catch(() => {})
     }
     return next(e)

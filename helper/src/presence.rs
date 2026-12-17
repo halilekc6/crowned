@@ -94,13 +94,84 @@ pub fn stats_text(s: &Stats) -> String {
     parts.join(" \u{b7} ")
 }
 
-/// Extra context for the card, all computed by the helper itself.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// The small badge: a crown from the fixed list, or a day streak (2..=999).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Badge {
+    Crown(&'static str),
+    Streak(u32),
+}
+
+/// The crowns: id (from the mod), badge image, hover text. Nothing else can become a badge.
+pub const CROWNS: [(&str, &str, &str); 8] = [
+    ("first_crown", "crown", "First Crown"),
+    ("night_owl", "owl", "Night Owl"),
+    ("streak_3", "flame", "3-Day Streak"),
+    ("agent_commander", "agents", "Agent Commander"),
+    ("marathon", "marathon", "Marathon"),
+    ("streak_7", "flame", "7-Day Streak"),
+    ("thousand_prompts", "thousand", "Thousand Prompts"),
+    ("streak_30", "flame", "30-Day Streak"),
+];
+const CROWN_BASE: &str = "https://raw.githubusercontent.com/halilekc6/crowned/main/assets/crowns/";
+
+/// A crown id from the whitelist, or None.
+pub fn crown(id: &str) -> Option<Badge> {
+    CROWNS.iter().find(|c| c.0 == id).map(|c| Badge::Crown(c.0))
+}
+
+/// A streak of 2..=999 days, or None.
+pub fn streak(n: u64) -> Option<Badge> {
+    (2..=999).contains(&n).then_some(Badge::Streak(n as u32))
+}
+
+/// Fixed image URL and hover text for a badge.
+pub fn badge_assets(b: Badge) -> (String, String) {
+    match b {
+        Badge::Streak(n) => (format!("{CROWN_BASE}flame.png"), format!("\u{1f451} {n}-day streak")),
+        Badge::Crown(id) => {
+            let (_, img, name) = CROWNS.iter().find(|c| c.0 == id).copied().unwrap_or(CROWNS[0]);
+            (format!("{CROWN_BASE}{img}.png"), format!("\u{1f451} {name}"))
+        }
+    }
+}
+
+/// The user's optional second button, from their own plugin config.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserButton {
+    pub label: String,
+    pub url: String,
+}
+
+/// Label: 1-32 characters, no control characters. URL: https://, a host with a dot, at most 512
+/// characters, no spaces or control characters. Anything else: no button.
+pub fn valid_button(label: &str, url: &str) -> Option<UserButton> {
+    let label = label.trim();
+    let n = label.chars().count();
+    if n == 0 || n > 32 || label.chars().any(char::is_control) {
+        return None;
+    }
+    let rest = url.strip_prefix("https://")?;
+    if url.len() > 512 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if !host.contains('.') || host.starts_with('.') || host.ends_with('.') || host.contains('@') {
+        return None;
+    }
+    Some(UserButton { label: label.to_string(), url: url.to_string() })
+}
+
+/// Extra context for the card, all computed or validated by the helper itself.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Extras {
     /// Live Claude Code sessions; 2 or more shows as "(2 of 2)".
     pub sessions: usize,
     /// Minutes since the shown session started; only used together with stats.
     pub session_minutes: Option<u64>,
+    /// Crown or streak badge (small image).
+    pub badge: Option<Badge>,
+    /// The user's own second button.
+    pub button: Option<UserButton>,
 }
 
 /// "45m" or "1h 05m".
@@ -145,6 +216,11 @@ pub fn build_activity_with(
         _ => LARGE_TEXT.to_string(),
     };
     let mut assets = json!({ "large_text": large_text });
+    if let Some(b) = extras.badge {
+        let (img, text) = badge_assets(b);
+        assets["small_image"] = json!(img);
+        assets["small_text"] = json!(text);
+    }
     if image_key == DEFAULT_IMAGE_KEY {
         assets["large_image"] = json!(format!("{IMAGE_BASE}{}.gif", status_image(details)));
     } else if !image_key.is_empty() {
@@ -157,6 +233,9 @@ pub fn build_activity_with(
         "assets": assets,
         "buttons": [{ "label": BUTTON_LABEL, "url": REPO_URL }]
     });
+    if let Some(b) = &extras.button {
+        activity["buttons"].as_array_mut().unwrap().push(json!({ "label": b.label, "url": b.url }));
+    }
     if extras.sessions >= 2 {
         let n = extras.sessions.min(99);
         activity["party"] = json!({ "id": "crowned", "size": [n, n] });
@@ -277,13 +356,58 @@ mod tests {
     #[test]
     fn extras_party_and_duration() {
         let st = Stats { prompts: 2, tools: 5, agents: 0 };
-        let a = build_activity_with("Thinking", 1, None, "k", Some(&st), Extras { sessions: 2, session_minutes: Some(65) }).unwrap();
+        let a = build_activity_with("Thinking", 1, None, "k", Some(&st), Extras { sessions: 2, session_minutes: Some(65), ..Default::default() }).unwrap();
         assert_eq!(a["party"]["size"], json!([2, 2]));
         assert_eq!(a["assets"]["large_text"], "Made by Halil \u{b7} 1h 05m session");
-        let b = build_activity_with("Thinking", 1, None, "k", None, Extras { sessions: 1, session_minutes: Some(65) }).unwrap();
+        let b = build_activity_with("Thinking", 1, None, "k", None, Extras { sessions: 1, session_minutes: Some(65), ..Default::default() }).unwrap();
         assert!(b.get("party").is_none());
         assert_eq!(b["assets"]["large_text"], "Made by Halil");
         assert_eq!(duration_text(45), "45m");
         assert_eq!(duration_text(100_000), "99h 59m");
+    }
+
+    #[test]
+    fn badges_come_only_from_fixed_lists() {
+        assert_eq!(crown("marathon"), Some(Badge::Crown("marathon")));
+        for bad in ["", "Marathon", "marathon ", "../x", "streak_5"] {
+            assert_eq!(crown(bad), None, "{bad:?}");
+        }
+        assert_eq!(streak(2), Some(Badge::Streak(2)));
+        assert_eq!(streak(999), Some(Badge::Streak(999)));
+        assert_eq!(streak(1), None);
+        assert_eq!(streak(1000), None);
+        let x = Extras { badge: streak(7), ..Default::default() };
+        let a = build_activity_with("Thinking", 1, None, "k", None, x).unwrap();
+        assert_eq!(a["assets"]["small_image"], format!("{CROWN_BASE}flame.png"));
+        assert_eq!(a["assets"]["small_text"], "\u{1f451} 7-day streak");
+        let x = Extras { badge: crown("night_owl"), ..Default::default() };
+        let a = build_activity_with("Thinking", 1, None, "k", None, x).unwrap();
+        assert_eq!(a["assets"]["small_image"], format!("{CROWN_BASE}owl.png"));
+        assert_eq!(a["assets"]["small_text"], "\u{1f451} Night Owl");
+        for (_, img, _) in CROWNS {
+            assert!(crate::card::BADGES.contains(&img), "{img} has no drawn badge");
+        }
+    }
+
+    #[test]
+    fn second_button_is_validated() {
+        let ok = valid_button("Watch on Twitch", "https://twitch.tv/me").unwrap();
+        let a = build_activity_with("Thinking", 1, None, "k", None, Extras { button: Some(ok), ..Default::default() }).unwrap();
+        let buttons = a["buttons"].as_array().unwrap();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0]["label"], "Get crowned");
+        assert_eq!(buttons[1]["url"], "https://twitch.tv/me");
+        for (l, u) in [
+            ("", "https://twitch.tv/me"),
+            ("x", "http://twitch.tv/me"),
+            ("x", "javascript:alert(1)"),
+            ("x", "https://localhost/"),
+            ("x", "https://user@evil.com"),
+            ("x", "https://a.com/ b"),
+            ("line\nbreak", "https://a.com"),
+            (&"a".repeat(33), "https://a.com"),
+        ] {
+            assert!(valid_button(l, u).is_none(), "{l:?} {u:?}");
+        }
     }
 }

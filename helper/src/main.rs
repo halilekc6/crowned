@@ -1,10 +1,13 @@
 // crowned-helper: sets the merged status of all Claude Code sessions as Discord Rich Presence.
 // Usage: crowned-helper <client_id> <data_dir> <image_key|"">
-// Exit codes: 0 = no live sessions left, 2 = wrong arguments, 3 = a helper is already running.
+//        crowned-helper card <data_dir> <year> <sessions> <prompts> <tools> <agents> <hours> <days> <streak> <longest_min> <crowns> <model|->
+// Exit codes: 0 = no live sessions left (card: written), 2 = wrong arguments, 3 = a helper is already running.
+mod card;
 mod frame;
 mod ipc;
 mod lock;
 mod paths;
+mod png;
 mod presence;
 mod sessions;
 mod transport;
@@ -26,8 +29,30 @@ fn is_paused(data_dir: &Path) -> bool {
         .map_or(false, |v| v["paused"] == true)
 }
 
+/// Draws the Wrapped card into the Downloads folder (or the data directory) and prints its path.
+fn write_card(args: &[String]) -> ! {
+    let Some(data) = card::parse(&args[1..]) else {
+        eprintln!("card: invalid arguments");
+        process::exit(2);
+    };
+    let path = card::out_dir(Path::new(&args[0])).join(format!("crowned-wrapped-{}.png", data.year));
+    match std::fs::write(&path, card::card_png(&data)) {
+        Ok(()) => {
+            println!("{}", path.display());
+            process::exit(0);
+        }
+        Err(_) => {
+            eprintln!("card: could not write the file");
+            process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("card") {
+        write_card(&args[2..]);
+    }
     if args.len() != 4 {
         eprintln!("usage: crowned-helper <client_id> <data_dir> <image_key>");
         process::exit(2);
@@ -66,7 +91,7 @@ fn main() {
         }
 
         let merged = sessions::aggregate(&sessions::read_dir(data_dir, SystemTime::now()));
-        let Some(sessions::Merged { details, since: start_ms, model, stats, started_at, sessions: live }) = merged else {
+        let Some(sessions::Merged { details, since: start_ms, model, stats, started_at, badge, button, sessions: live }) = merged else {
             if idle_since.elapsed() >= idle_after {
                 return; // `conn` is dropped: the socket closes, Discord clears the status
             }
@@ -98,6 +123,8 @@ fn main() {
         let extras = presence::Extras {
             sessions: live,
             session_minutes: started_at.map(|t| now_ms.saturating_sub(t) / 60_000),
+            badge,
+            button,
         };
         let key = format!("{details}|{start_ms}|{}|{stats:?}|{extras:?}", model.as_deref().unwrap_or(""));
         if key != last_sent {

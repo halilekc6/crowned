@@ -23,6 +23,10 @@ pub struct Entry {
     pub stats: Option<presence::Stats>,
     /// Session start (plausible), for the duration in the hover text.
     pub started_at: Option<u64>,
+    /// Crown or streak badge, already validated.
+    pub badge: Option<presence::Badge>,
+    /// The user's second button, already validated.
+    pub button: Option<presence::UserButton>,
     pub age_ms: u64,
 }
 
@@ -34,6 +38,8 @@ pub struct Merged {
     pub model: Option<String>,
     pub stats: Option<presence::Stats>,
     pub started_at: Option<u64>,
+    pub badge: Option<presence::Badge>,
+    pub button: Option<presence::UserButton>,
     /// Number of live sessions.
     pub sessions: usize,
 }
@@ -68,6 +74,8 @@ pub fn aggregate(entries: &[Entry]) -> Option<Merged> {
             model: e.model.as_deref().and_then(presence::valid_model),
             stats: e.stats,
             started_at: e.started_at,
+            badge: e.badge,
+            button: e.button.clone(),
             sessions: live,
         })
 }
@@ -77,6 +85,21 @@ fn read_stats(v: &Value) -> Option<presence::Stats> {
     let o = v.get("stats")?.as_object()?;
     let n = |k: &str| o.get(k)?.as_u64().filter(|n| *n <= presence::MAX_COUNT as u64).map(|n| n as u32);
     Some(presence::Stats { prompts: n("prompts")?, tools: n("tools")?, agents: n("agents")? })
+}
+
+/// `"badge":{"crown":"<id>"}` or `{"streak":n}`; anything else: no badge.
+fn read_badge(v: &Value) -> Option<presence::Badge> {
+    let b = v.get("badge")?;
+    if let Some(n) = b.get("streak").and_then(Value::as_u64) {
+        return presence::streak(n);
+    }
+    presence::crown(b.get("crown")?.as_str()?)
+}
+
+/// `"button":{"label":"..","url":".."}`, validated.
+fn read_button(v: &Value) -> Option<presence::UserButton> {
+    let b = v.get("button")?;
+    presence::valid_button(b.get("label")?.as_str()?, b.get("url")?.as_str()?)
 }
 
 /// Reads all `session-*.json` from the data directory. Broken or unreadable files are skipped.
@@ -109,6 +132,8 @@ pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
             model: v["model"].as_str().map(str::to_string),
             stats: read_stats(&v),
             started_at: v["startedAt"].as_u64().filter(|t| plausible(*t)),
+            badge: read_badge(&v),
+            button: read_button(&v),
             age_ms,
         });
     }
@@ -120,11 +145,11 @@ mod tests {
     use super::*;
 
     fn e(details: &str, since: u64, age_ms: u64) -> Entry {
-        Entry { details: details.into(), since, model: None, stats: None, started_at: None, age_ms }
+        Entry { details: details.into(), since, model: None, stats: None, started_at: None, badge: None, button: None, age_ms }
     }
 
     fn em(details: &str, since: u64, model: &str) -> Entry {
-        Entry { details: details.into(), since, model: Some(model.into()), stats: None, started_at: None, age_ms: 0 }
+        Entry { details: details.into(), since, model: Some(model.into()), stats: None, started_at: None, badge: None, button: None, age_ms: 0 }
     }
 
     fn pair(m: Option<Merged>) -> Option<(&'static str, u64)> {
@@ -235,6 +260,27 @@ mod tests {
         let stats: Vec<_> = got.iter().map(|g| g.stats).collect();
         assert_eq!(stats[0], Some(presence::Stats { prompts: 3, tools: 9, agents: 1 }));
         assert!(stats[1..].iter().all(|s| s.is_none()));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn read_dir_reads_only_valid_badges_and_buttons() {
+        let dir = std::env::temp_dir().join(format!("crw-sess4-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let w = |n: &str, body: &str| fs::write(dir.join(format!("session-{n}.json")), body).unwrap();
+        w("a", r#"{"details":"Thinking","startedAt":1,"badge":{"streak":7},"button":{"label":"Twitch","url":"https://twitch.tv/me"}}"#);
+        w("b", r#"{"details":"Thinking","startedAt":2,"badge":{"crown":"marathon"},"button":{"label":"x","url":"http://a.com"}}"#);
+        w("c", r#"{"details":"Thinking","startedAt":3,"badge":{"crown":"/etc/passwd"}}"#);
+        w("d", r#"{"details":"Thinking","startedAt":4,"badge":{"streak":1}}"#);
+        let mut got = read_dir(&dir, SystemTime::now());
+        got.sort_by_key(|g| g.since);
+        assert_eq!(got[0].badge, Some(presence::Badge::Streak(7)));
+        assert_eq!(got[0].button.as_ref().unwrap().url, "https://twitch.tv/me");
+        assert_eq!(got[1].badge, Some(presence::Badge::Crown("marathon")));
+        assert_eq!(got[1].button, None);
+        assert_eq!(got[2].badge, None);
+        assert_eq!(got[3].badge, None);
         fs::remove_dir_all(&dir).ok();
     }
 }

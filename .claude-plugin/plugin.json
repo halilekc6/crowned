@@ -1,7 +1,7 @@
 {
   "name": "crowned",
   "version": "0.3.0",
-  "description": "Discord Rich Presence for Claude Code. Private by design: Discord only ever sees fixed texts.",
+  "description": "Discord Rich Presence for Claude Code, with crowns, streaks and a yearly Wrapped card. Private by design: Discord only ever sees fixed texts.",
   "author": {
     "name": "Halil",
     "url": "https://github.com/halilekc6"
@@ -14,7 +14,10 @@
     "rich-presence",
     "discord-rich-presence",
     "status",
-    "privacy"
+    "privacy",
+    "streaks",
+    "wrapped",
+    "claude-code"
   ],
   "userConfig": {
     "discord_client_id": {
@@ -34,6 +37,24 @@
       "title": "Show session stats",
       "description": "Show counts for this session on Discord (prompts, tools, agents) and the session length on hover. Numbers only. On by default.",
       "default": true
+    },
+    "show_crowns": {
+      "type": "boolean",
+      "title": "Show crowns and streaks",
+      "description": "Show your day streak or rarest crown as a small badge on Discord. Your tally stays on this computer. On by default.",
+      "default": true
+    },
+    "button_label": {
+      "type": "string",
+      "title": "Second button label (optional)",
+      "description": "Up to 32 characters, e.g. Watch on Twitch. Leave empty for none.",
+      "default": ""
+    },
+    "button_url": {
+      "type": "string",
+      "title": "Second button link (optional)",
+      "description": "An https:// link for the second button. Leave empty for none.",
+      "default": ""
     }
   }
 }

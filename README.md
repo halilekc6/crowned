@@ -1,80 +1,108 @@
-# crowned
+# crowned 👑
 
-Discord Rich Presence for Claude Code. Private by design.
+**Flex your Claude Code sessions on Discord. Leak nothing.**
+
+An animated robot on your Discord profile that shows what Claude is doing right now (thinking, writing code, running agents), plus streaks, crowns to unlock and a yearly **Wrapped** card. Nothing private ever leaves your machine, and you can check that yourself.
 
 ![The crowned activity card on Discord: "Playing ClaudeCode", a status line, the mascot and a "Get crowned" button](docs/card.png)
 
-## This is everything Discord ever sees
-
-| Field | Value |
-|---|---|
-| `details` | exactly one of 11 texts: `Session started`, `Thinking`, `Waiting for you`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, `Using a skill`, `Using tools`. The work category is derived from the tool's name only, never its arguments; unknown tools (including MCP tools) show `Using tools` |
-| `state` | `Claude Code`, or `Claude Code · <model family and version>`, e.g. `Claude Code · Opus 5.5` (only for Opus, Sonnet, Haiku, Fable and Mythos). With session stats (on by default, can be turned off): `<model> · 12 prompts · 48 tools · 3 agents` (numbers only) |
-| elapsed timer | time spent on the current turn, or time waiting for you |
-| large image | an animated crowned robot for the current status (one fixed GIF per status, loaded by Discord from this repo's `assets/presence/`), hover text `Made by Halil`, plus the session length with stats on (e.g. `Made by Halil · 1h 05m session`) |
-| party | with 2 or more live sessions, Discord shows the count, e.g. `(2 of 2)` |
-| button | one: `Get crowned`, linking to this repo |
-
-Nothing else. No prompts, file names, project names, paths, tool names, commands or tokens. Session stats are three counts and a duration, never what the prompts, tools or agents were, and you can turn them off.
-
-This is enforced twice: the mod can only produce those texts and model labels (it is typed that way), and the helper re-validates `details`, the model and the counts against fixed lists and limits, dropping anything else. The image URL is fixed in the helper and depends only on the status. The tool hook only reads the tool's name, never its arguments, and the logs contain only fixed lines.
-
-## Install
+## Install (30 seconds)
 
 ```
 /plugin marketplace add halilekc6/crowned
 /plugin install crowned@crowned
 ```
 
-No Node, no Rust, no `settings.json` editing. The helper ships prebuilt for macOS (arm64, x64), Windows (x64) and Linux (x64, musl). The Discord desktop app must be running.
+That's it: no Node, no Rust and no `settings.json` editing. The helper ships prebuilt for macOS (arm64, x64), Windows (x64) and Linux (x64). The Discord desktop app must be running. crowned works in the terminal and in the Code tab of the Claude desktop app.
 
-crowned works in the terminal and in the Code tab of the Claude desktop app.
+## What you get
 
-## Check it yourself
+- **A live, animated status**: one animated robot per activity (`Thinking`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, ...), a timer for the current turn, your model (`Opus 5.5`) and session counts.
+- **Streaks and crowns 👑**: work with Claude Code on consecutive days and a flame badge with your streak appears on your card. Unlock 8 crowns (Night Owl, Marathon, Agent Commander, Thousand Prompts, ...) and your rarest one shows as the badge. `/presence crowns` lists them.
+- **Claude Code Wrapped**: `/presence wrapped` shows your year in numbers and saves a pixel-art card to your Downloads folder, ready to post. It is drawn on your computer; nothing is uploaded.
+- **Your own button** (optional): add a second button such as "Watch on Twitch" or "My portfolio" next to `Get crowned`.
+- **Stream-safe**: `/presence off` hides everything instantly and stays off across sessions.
 
-`/presence preview` prints exactly what Discord gets from your session right now: the status text, the second line, the image and the hover text. `/presence off` hides your status (it stays off across sessions, handy for streaming), `/presence on` brings it back.
+![A sample Claude Code Wrapped card: prompts, tool calls, subagents, sessions, hours, active days, day streak, longest session, favourite model and crowns](docs/wrapped-sample.png)
 
-## Session stats
+## Private by design, and provably so
 
-By default your card shows three counts for the current session (prompts you sent, tool calls, subagents started) and, on hover, how long the session has been running. Only the numbers go to Discord, never what the prompts, tools or agents were. Set `show_session_stats` to off in the plugin's config to hide them.
+This is everything Discord ever sees:
 
-## Several sessions
+| Field | Value |
+|---|---|
+| `details` | exactly one of 11 texts: `Session started`, `Thinking`, `Waiting for you`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, `Using a skill`, `Using tools`. The category comes from the tool's name only, never its arguments; unknown tools (including MCP tools) show `Using tools` |
+| `state` | `Claude Code`, or `Claude Code · <model>`, e.g. `Claude Code · Opus 5.5` (Opus, Sonnet, Haiku, Fable and Mythos only). With session stats: `<model> · 12 prompts · 48 tools · 3 agents` (numbers only) |
+| elapsed timer | time spent on the current turn, or time waiting for you |
+| large image | a fixed animated robot per status (from this repo's `assets/presence/`), hover text `Made by Halil`, plus the session length with stats on |
+| small image | with crowns on: a fixed badge from this repo's `assets/crowns/`, hover text `👑 7-day streak` or a crown name such as `👑 Night Owl` |
+| party | with 2 or more live sessions, the count, e.g. `(2 of 2)` |
+| buttons | `Get crowned` (links here), plus your own second button if you set one |
 
-Multiple sessions at once are merged into one status. A session counts as alive while its status file was touched in the last 60 seconds (the mod writes a heartbeat every 15 s). The session shown is the highest-priority one among live sessions: any work category (`Writing code`, `Reading code`, ...) > `Thinking` > `Waiting for you` > `Session started`; ties go to the session whose current phase started most recently. Its text, timer and model are what Discord shows.
+No prompts, file names, project names, paths, tool names, commands or tokens, ever.
 
-## Pause
+This is enforced twice. The mod can only produce those values (it is typed that way), and the Rust helper re-validates every field against fixed lists and limits before sending, dropping anything else. Your tally for streaks, crowns and Wrapped (counts, dates and model labels only) stays in Claude Code's local plugin storage.
+
+**Check it yourself:** `/presence preview` prints exactly what Discord gets from your session right now.
+
+## How crowned compares
+
+| | crowned | npm-based presence tools |
+|---|---|---|
+| Install | 2 slash commands (a native Claude Code plugin) | `npx …` or `npm i -g`, often editing `~/.claude/settings.json` |
+| Needs Node.js | no | yes |
+| Project name or token usage on your profile | never, by construction | often shown as a feature |
+| Shows you the exact payload | `/presence preview` | – |
+| Animated status art | one robot per activity | mostly static |
+| Streaks, crowns, Wrapped card | yes, computed locally | – |
+| Claude desktop app (Code tab) | yes | varies |
+
+Some people *want* their project name on their profile, and other tools are a good fit for that. crowned is for everyone who doesn't.
+
+## Commands
 
 ```
-/presence off
-/presence on
-/presence status
+/presence preview    what Discord gets right now
+/presence crowns     your crowns and current streak
+/presence wrapped    your year in Claude Code, plus a shareable card
+/presence off        hide your status (persists, handy for streaming)
+/presence on         show it again
+/presence status     live or paused, and how many sessions are active
 ```
 
-Pausing closes the connection to Discord, so the status clears immediately. The choice persists across sessions. `/presence status` shows whether presence is live or paused and how many sessions are active.
+## Settings
 
-## Use your own Discord app
+Set these in the plugin's configuration (the prompt when you enable the plugin, or the plugin's settings afterwards):
 
-Set `discord_client_id` and `large_image_key` in the plugin's config (the userConfig prompt when you enable the plugin, or the plugin's configuration afterwards):
+| Setting | Default | What it does |
+|---|---|---|
+| `show_session_stats` | on | prompt, tool and agent counts on your card, session length on hover |
+| `show_crowns` | on | the streak or crown badge |
+| `button_label`, `button_url` | empty | an optional second button (up to 32 characters, `https://` links only) |
+| `discord_client_id`, `large_image_key` | the crowned app | use your own Discord app (see below) |
+
+### Use your own Discord app
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Its name is what shows as "Playing ...".
 2. Under Rich Presence, upload an art asset and note its key.
 3. Set `discord_client_id` to the application ID and `large_image_key` to the asset key.
 
-The button and `Made by Halil` hover text stay as they are. Defaults are the crowned app and `mascot_pixel`; with that default key you get the animated robot per status. With your own key, your image is shown as is.
+The `Get crowned` button and `Made by Halil` hover text stay as they are. With your own key, your image is shown as is instead of the animated robot.
+
+## Several sessions
+
+Multiple sessions at once are merged into one status. A session counts as alive while its status file was touched in the last 60 seconds (heartbeat every 15 s). The shown session is the highest-priority one: any work category > `Thinking` > `Waiting for you` > `Session started`; ties go to the most recent phase. Streaks, crowns and Wrapped add up across all your sessions.
 
 ## How it works
 
-The mod reacts to session, turn and tool events and writes a tiny status file in the plugin's data directory. A small Rust helper reads it and keeps the Discord IPC socket (a Unix socket, or a named pipe on Windows) open. The mod has no sockets itself, hence the helper. If Discord is not running, the helper retries quietly and Claude Code is never blocked.
-
-## How is this different
-
-Other Claude Code presence tools are npm daemons that edit `settings.json` and often send project names or tokens; crowned installs as a plugin and sends nothing personal.
+The mod reacts to session, turn and tool events and writes a tiny status file in the plugin's data directory. A small Rust helper (no dependencies beyond `serde_json`) reads it and keeps the Discord IPC socket open (a Unix socket, or a named pipe on Windows). The same helper draws the Wrapped card with its own tiny PNG encoder. If Discord is not running, the helper retries quietly and Claude Code is never blocked.
 
 ## Known limitations
 
-- You don't see your own button on your own profile. That is Discord behaviour; other people do.
+- You don't see your own buttons on your own profile. That is Discord behaviour; other people do.
 - WSL is not supported (the Windows Discord pipe is not reachable from there).
-- Each session may start its own helper, but only one runs at a time. When the session that started the active helper closes, the status can disappear for a few seconds until another session takes over.
+- Streaks, crowns and Wrapped count from the moment you install v0.4. They are per computer.
+- When the session that started the active helper closes, the status can disappear for a few seconds until another session takes over.
 - Claude.ai and the desktop chat tab are not supported, as there are no mods there.
 
 ## Building from source
@@ -85,10 +113,12 @@ cargo build --release
 cargo test
 ```
 
+`CROWNED_WRITE_ASSETS=1 cargo test write_assets` redraws the badge images in `assets/crowns/` and the sample card.
+
 ## License
 
 MIT, (c) 2026 Halil. See [LICENSE](LICENSE).
 
 ---
 
-Made by Halil.
+Made by Halil. If crowned made your profile look better, a ⭐ helps others find it.
