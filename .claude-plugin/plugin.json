@@ -1,6 +1,6 @@
 {
   "name": "crowned",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Discord Rich Presence for Claude Code, with crowns, streaks and a yearly Wrapped card. Private by design: Discord only ever sees fixed texts.",
   "author": {
     "name": "Halil",
