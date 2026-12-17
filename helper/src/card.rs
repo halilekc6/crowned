@@ -296,6 +296,31 @@ pub fn badge_png(kind: &str) -> Vec<u8> {
     c.png(Some(CLEAR))
 }
 
+/// The 1280x640 social preview for the GitHub repository (and link previews).
+pub fn social_png() -> Vec<u8> {
+    let (w, h) = (320i64, 160i64);
+    let mut c = Canvas::new(w as usize, h as usize, BG);
+    for i in 0..30i64 {
+        c.set((i * 97 + 13) % w, (i * 53 + 29) % h, if i % 3 == 0 { GREY } else { PANEL });
+    }
+    c.rect(0, 0, w, 2, GOLD);
+    c.rect(0, h - 2, w, 2, GOLD);
+    c.rect(0, 0, 2, h, GOLD);
+    c.rect(w - 2, 0, 2, h, GOLD);
+    c.sprite(18, 14, 3, &CROWN);
+    c.text(78, 20, 4, GOLD, "CROWNED");
+    c.text(20, 64, 1, WHITE, "FLEX YOUR CLAUDE CODE SESSIONS ON DISCORD.");
+    c.text(20, 76, 1, GOLD, "LEAK NOTHING.");
+    c.text(20, 92, 1, GREY, "ANIMATED STATUS \u{b7} STREAKS \u{b7} CROWNS \u{b7} WRAPPED");
+    let sprites: [&[&str]; 4] = [&FLAME, &OWL, &AGENTS, &WATCH];
+    for (i, sp) in sprites.iter().enumerate() {
+        c.sprite(20 + i as i64 * 24, 108, 1, sp);
+    }
+    c.sprite(116, 110, 1, &CROWN);
+    c.text(20, 140, 1, WHITE, "GITHUB.COM/HALILEKC6/CROWNED");
+    c.scaled(4).png(None)
+}
+
 /// What the card shows; every field is validated before it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardData {
@@ -479,6 +504,9 @@ mod tests {
         assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 1200);
         assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 675);
         assert!(png.len() < 300_000, "card is {} bytes", png.len());
+        let s = social_png();
+        assert_eq!(u32::from_be_bytes(s[16..20].try_into().unwrap()), 1280);
+        assert_eq!(u32::from_be_bytes(s[20..24].try_into().unwrap()), 640);
         for b in BADGES {
             let p = badge_png(b);
             assert_eq!(u32::from_be_bytes(p[16..20].try_into().unwrap()), 64);
@@ -498,5 +526,6 @@ mod tests {
         }
         let d = parse(&args(&["2026", "214", "4812", "31907", "386", "412", "187", "23", "251", "6", "Opus 5.5"])).unwrap();
         std::fs::write(root.join("docs/wrapped-sample.png"), card_png(&d)).unwrap();
+        std::fs::write(root.join("docs/social-preview.png"), social_png()).unwrap();
     }
 }
