@@ -115,6 +115,7 @@ cargo test
 ```
 
 `CROWNED_WRITE_ASSETS=1 cargo test write_assets` redraws the badge images in `assets/crowns/` and the sample card.
+`CROWNED_WRITE_MASCOT=<dir> cargo test mascot` draws the pixel mascot (one animation per status) and a contact sheet into `<dir>`; copy the GIFs to `assets/presence/`.
 
 ## License
 

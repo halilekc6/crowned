@@ -4,6 +4,10 @@
 // Exit codes: 0 = no live sessions left (card: written), 2 = wrong arguments, 3 = a helper is already running.
 mod card;
 mod frame;
+#[cfg(test)]
+mod gif;
+#[cfg(test)]
+mod mascot;
 mod ipc;
 mod lock;
 mod paths;
