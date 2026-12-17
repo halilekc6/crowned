@@ -23,6 +23,20 @@ type Badge = { crown?: CrownId; streak?: number }
 type Button = { label: string; url: string }
 type Status = {
   details: Details; startedAt: number; since: number; model?: string; stats?: Stats; badge?: Badge; button?: Button
+  timerStart?: number // what Discord's timer counts from; without it, `since` (the current turn)
+}
+
+// "today": the timer counts from when you started today and survives prompts, new sessions and reloads.
+// A new day starts after this long without any Claude Code activity (sleep, not a lunch break).
+const NEW_DAY_AFTER_MS = 4 * 3_600_000
+type DayRecord = { start: number; last: number }
+
+// The start of today's work, shared by all sessions through $.store. Pure: easy to test.
+export function nextDay(stored: unknown, now: number): DayRecord {
+  const r = stored as Partial<DayRecord> | undefined
+  const valid = r && typeof r.start === 'number' && typeof r.last === 'number' && r.start <= now && r.last <= now + 60_000
+  if (!valid || now - r.last! > NEW_DAY_AFTER_MS) return { start: now, last: now }
+  return { start: r.start!, last: Math.max(r.last!, now) }
 }
 
 // Optional second button from the user's own config: up to 32 characters, https only. The helper checks again.
@@ -115,6 +129,8 @@ type State = {
   sessionAgents: number
   beats: number
   bin?: string
+  timerMode: 'today' | 'turn'
+  dayStart?: number
   current: Details
   ended: boolean
   beat?: { cancel: () => void }
@@ -132,6 +148,7 @@ const S: State = {
   activeMs: 0,
   sessionAgents: 0,
   beats: 0,
+  timerMode: 'today',
   current: 'Session started',
   ended: false,
 }
@@ -145,6 +162,18 @@ function status(): Status {
     ...(S.showStats ? { stats: { ...S.stats } } : {}),
     ...(S.showCrowns && S.badge ? { badge: { ...S.badge } } : {}),
     ...(S.button ? { button: { ...S.button } } : {}),
+    ...(S.timerMode === 'today' && S.dayStart ? { timerStart: S.dayStart } : {}),
+  }
+}
+
+// Keeps the shared day start up to date and marks this moment as activity. Never throws.
+async function touchDay($: EngineInterface, now: number) {
+  try {
+    const day = nextDay(await $.store.get('day').catch(() => undefined), now)
+    S.dayStart = day.start
+    await $.store.set('day', day)
+  } catch {
+    $.ui.log('crowned: updating the day start failed', { to: 'debug' })
   }
 }
 
@@ -156,6 +185,7 @@ async function flushTally($: EngineInterface) {
   S.delta = emptyDelta()
   try {
     const now = await $.clock.now()
+    await touchDay($, now) // runs about every minute while a session is open
     const whole = Math.floor(S.activeMs / 60_000)
     d.activeMinutes += whole
     S.activeMs -= whole * 60_000
@@ -216,6 +246,7 @@ async function init($: EngineInterface, initial: Details) {
     S.startedAt = await $.clock.now()
     S.since = S.startedAt
     S.current = initial
+    await touchDay($, S.startedAt)
     await countSession($, id, S.startedAt)
     await flushTally($)
     await setStatus($, S.statusPath, status())
@@ -243,6 +274,10 @@ const IMAGE: Record<string, string> = {
   'Reading code': 'reading', 'Running commands': 'running', 'Browsing the web': 'web', 'Running agents': 'agents',
   Planning: 'planning', 'Using a skill': 'skill',
 }
+const fmtDur = (ms: number) => {
+  const m = Math.max(0, Math.floor(ms / 60_000))
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 function preview(now: number): string {
   const st = status()
@@ -257,6 +292,7 @@ function preview(now: number): string {
     'What Discord gets from this session right now:',
     `  details: ${st.details}`,
     `  state:   ${state}`,
+    `  timer:   ${st.timerStart ? `since you started today (${fmtDur(now - st.timerStart)})` : 'this turn'}`,
     `  image:   ${image}`,
     `  hover:   Made by Halil${st.stats ? ` · ${dur} session` : ''}`,
     ...(st.badge?.streak ? [`  badge:   streak flame (👑 ${st.badge.streak}-day streak)`] : []),
@@ -318,6 +354,7 @@ export const register: Register = (on, options) => {
   S.showStats = !(options.show_session_stats === false || options.show_session_stats === 'false')
   S.showCrowns = !(options.show_crowns === false || options.show_crowns === 'false')
   S.button = userButton(options.button_label, options.button_url)
+  S.timerMode = options.timer === 'turn' ? 'turn' : 'today'
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -357,6 +394,7 @@ export const register: Register = (on, options) => {
       S.current = 'Thinking'
       S.stats.prompts++
       S.since = await $.clock.now()
+      await touchDay($, S.since)
       const at = new Date(S.since)
       S.delta.prompts++
       S.delta.weekdays[at.getDay()]!++

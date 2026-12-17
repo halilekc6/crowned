@@ -23,6 +23,8 @@ pub struct Entry {
     pub stats: Option<presence::Stats>,
     /// Session start (plausible), for the duration in the hover text.
     pub started_at: Option<u64>,
+    /// What Discord's timer counts from (the start of today's work), validated; None = `since`.
+    pub timer_start: Option<u64>,
     /// Crown or streak badge, already validated.
     pub badge: Option<presence::Badge>,
     /// The user's second button, already validated.
@@ -38,6 +40,8 @@ pub struct Merged {
     pub model: Option<String>,
     pub stats: Option<presence::Stats>,
     pub started_at: Option<u64>,
+    /// Start for Discord's timer: the winning session's timer start, else its `since`.
+    pub timer_start: u64,
     pub badge: Option<presence::Badge>,
     pub button: Option<presence::UserButton>,
     /// Number of live sessions.
@@ -74,6 +78,7 @@ pub fn aggregate(entries: &[Entry]) -> Option<Merged> {
             model: e.model.as_deref().and_then(presence::valid_model),
             stats: e.stats,
             started_at: e.started_at,
+            timer_start: e.timer_start.unwrap_or(e.since),
             badge: e.badge,
             button: e.button.clone(),
             sessions: live,
@@ -132,6 +137,8 @@ pub fn read_dir(dir: &Path, now: SystemTime) -> Vec<Entry> {
             model: v["model"].as_str().map(str::to_string),
             stats: read_stats(&v),
             started_at: v["startedAt"].as_u64().filter(|t| plausible(*t)),
+            // Today's start: plausible, and never later than the current phase.
+            timer_start: v["timerStart"].as_u64().filter(|t| plausible(*t) && *t <= since),
             badge: read_badge(&v),
             button: read_button(&v),
             age_ms,
@@ -145,11 +152,11 @@ mod tests {
     use super::*;
 
     fn e(details: &str, since: u64, age_ms: u64) -> Entry {
-        Entry { details: details.into(), since, model: None, stats: None, started_at: None, badge: None, button: None, age_ms }
+        Entry { details: details.into(), since, model: None, stats: None, started_at: None, timer_start: None, badge: None, button: None, age_ms }
     }
 
     fn em(details: &str, since: u64, model: &str) -> Entry {
-        Entry { details: details.into(), since, model: Some(model.into()), stats: None, started_at: None, badge: None, button: None, age_ms: 0 }
+        Entry { details: details.into(), since, model: Some(model.into()), stats: None, started_at: None, timer_start: None, badge: None, button: None, age_ms: 0 }
     }
 
     fn pair(m: Option<Merged>) -> Option<(&'static str, u64)> {
@@ -281,6 +288,28 @@ mod tests {
         assert_eq!(got[1].button, None);
         assert_eq!(got[2].badge, None);
         assert_eq!(got[3].badge, None);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn timer_start_is_used_when_plausible() {
+        let dir = std::env::temp_dir().join(format!("crw-sess5-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        let now_ms = now.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let w = |n: &str, body: String| fs::write(dir.join(format!("session-{n}.json")), body).unwrap();
+        let day = now_ms - 5 * 3_600_000;
+        w("a", format!(r#"{{"details":"Thinking","startedAt":{day},"since":{},"timerStart":{day}}}"#, now_ms - 1000));
+        w("b", format!(r#"{{"details":"Waiting for you","startedAt":{day},"since":{},"timerStart":{}}}"#, now_ms - 2000, now_ms + 3_600_000));
+        w("c", format!(r#"{{"details":"Waiting for you","startedAt":{day},"since":{}}}"#, now_ms - 3000));
+        let mut got = read_dir(&dir, now);
+        got.sort_by_key(|g| std::cmp::Reverse(g.since));
+        assert_eq!(got[0].timer_start, Some(day));
+        assert_eq!(got[1].timer_start, None); // in the future: dropped
+        assert_eq!(got[2].timer_start, None);
+        assert_eq!(aggregate(&got).unwrap().timer_start, day);
+        assert_eq!(aggregate(&got[1..]).unwrap().timer_start, now_ms - 2000); // falls back to since
         fs::remove_dir_all(&dir).ok();
     }
 }

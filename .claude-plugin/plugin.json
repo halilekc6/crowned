@@ -55,6 +55,16 @@
       "title": "Second button link (optional)",
       "description": "An https:// link for the second button. Leave empty for none.",
       "default": ""
+    },
+    "timer": {
+      "type": "string",
+      "title": "Timer on Discord",
+      "description": "today: how long you have been working today, kept through prompts, new sessions and restarts (a new day starts after 4 hours without Claude Code). turn: only the current prompt.",
+      "options": [
+        "today",
+        "turn"
+      ],
+      "default": "today"
     }
   }
 }

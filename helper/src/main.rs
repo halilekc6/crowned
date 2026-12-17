@@ -91,7 +91,7 @@ fn main() {
         }
 
         let merged = sessions::aggregate(&sessions::read_dir(data_dir, SystemTime::now()));
-        let Some(sessions::Merged { details, since: start_ms, model, stats, started_at, badge, button, sessions: live }) = merged else {
+        let Some(sessions::Merged { details, timer_start: start_ms, model, stats, started_at, badge, button, sessions: live, .. }) = merged else {
             if idle_since.elapsed() >= idle_after {
                 return; // `conn` is dropped: the socket closes, Discord clears the status
             }

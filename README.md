@@ -17,7 +17,7 @@ That's it: no Node, no Rust and no `settings.json` editing. The helper ships pre
 
 ## What you get
 
-- **A live, animated status**: one animated robot per activity (`Thinking`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, ...), a timer for the current turn, your model (`Opus 5.5`) and session counts.
+- **A live, animated status**: one animated robot per activity (`Thinking`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, ...), a timer for how long you've been at it today (it survives prompts, new sessions and restarts), your model (`Opus 5.5`) and session counts.
 - **Streaks and crowns 👑**: work with Claude Code on consecutive days and a flame badge with your streak appears on your card. Unlock 8 crowns (Night Owl, Marathon, Agent Commander, Thousand Prompts, ...) and your rarest one shows as the badge. `/presence crowns` lists them.
 - **Claude Code Wrapped**: `/presence wrapped` shows your year in numbers and saves a pixel-art card to your Downloads folder, ready to post. It is drawn on your computer; nothing is uploaded.
 - **Your own button** (optional): add a second button such as "Watch on Twitch" or "My portfolio" next to `Get crowned`.
@@ -33,7 +33,7 @@ This is everything Discord ever sees:
 |---|---|
 | `details` | exactly one of 11 texts: `Session started`, `Thinking`, `Waiting for you`, `Writing code`, `Reading code`, `Running commands`, `Browsing the web`, `Running agents`, `Planning`, `Using a skill`, `Using tools`. The category comes from the tool's name only, never its arguments; unknown tools (including MCP tools) show `Using tools` |
 | `state` | `Claude Code`, or `Claude Code · <model>`, e.g. `Claude Code · Opus 5.5` (Opus, Sonnet, Haiku, Fable and Mythos only). With session stats: `<model> · 12 prompts · 48 tools · 3 agents` (numbers only) |
-| elapsed timer | time spent on the current turn, or time waiting for you |
+| elapsed timer | how long you've been working today: kept through prompts, new sessions and restarts; a new day starts after 4 hours without Claude Code. With `timer` set to `turn`: the current turn only |
 | large image | a fixed animated robot per status (from this repo's `assets/presence/`), hover text `Made by Halil`, plus the session length with stats on |
 | small image | with crowns on: a fixed badge from this repo's `assets/crowns/`, hover text `👑 7-day streak` or a crown name such as `👑 Night Owl` |
 | party | with 2 or more live sessions, the count, e.g. `(2 of 2)` |
@@ -77,6 +77,7 @@ Set these in the plugin's configuration (the prompt when you enable the plugin, 
 | Setting | Default | What it does |
 |---|---|---|
 | `show_session_stats` | on | prompt, tool and agent counts on your card, session length on hover |
+| `timer` | `today` | `today`: the timer counts your whole working day; `turn`: only the current prompt |
 | `show_crowns` | on | the streak or crown badge |
 | `button_label`, `button_url` | empty | an optional second button (up to 32 characters, `https://` links only) |
 | `discord_client_id`, `large_image_key` | the crowned app | use your own Discord app (see below) |
