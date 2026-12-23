@@ -53,9 +53,12 @@ pub fn valid_model(model: &str) -> Option<String> {
 /// The default asset key of the crowned app. With it, each status gets its own animated
 /// robot, served from this repository. A custom key (your own app) is used as is.
 pub const DEFAULT_IMAGE_KEY: &str = "mascot_pixel";
-const IMAGE_BASE: &str = "https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/";
-/// Discord may keep its copy per URL: raise the number when the images change.
-pub const IMAGE_SUFFIX: &str = ".gif?v=3";
+/// Pinned to the commit that last changed the images: GitHub and Discord both cache per URL and
+/// GitHub ignores a query string, so a link to `main` can keep showing old images. After changing
+/// them, push first and then put that commit here.
+const IMAGE_BASE: &str =
+    "https://raw.githubusercontent.com/halilekc6/crowned/e5a4865a3c1b4085191109c98b904e774b15aa36/assets/presence/";
+pub const IMAGE_SUFFIX: &str = ".gif";
 
 /// Fixed image file per allowed `details`.
 fn status_image(details: &str) -> &'static str {
