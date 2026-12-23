@@ -345,7 +345,7 @@ mod tests {
         for d in crate::presence::ALLOWED_DETAILS {
             let a = crate::presence::build_activity(d, 1, None, crate::presence::DEFAULT_IMAGE_KEY, None).unwrap();
             let url = a["assets"]["large_image"].as_str().unwrap().to_string();
-            let name = url.rsplit('/').next().unwrap().trim_end_matches(".gif");
+            let name = url.rsplit('/').next().unwrap().trim_end_matches(crate::presence::IMAGE_SUFFIX);
             assert!(STATUSES.contains(&name), "{name}");
         }
     }

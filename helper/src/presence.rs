@@ -54,6 +54,8 @@ pub fn valid_model(model: &str) -> Option<String> {
 /// robot, served from this repository. A custom key (your own app) is used as is.
 pub const DEFAULT_IMAGE_KEY: &str = "mascot_pixel";
 const IMAGE_BASE: &str = "https://raw.githubusercontent.com/halilekc6/crowned/main/assets/presence/";
+/// Discord may keep its copy per URL: raise the number when the images change.
+pub const IMAGE_SUFFIX: &str = ".gif?v=3";
 
 /// Fixed image file per allowed `details`.
 fn status_image(details: &str) -> &'static str {
@@ -222,7 +224,7 @@ pub fn build_activity_with(
         assets["small_text"] = json!(text);
     }
     if image_key == DEFAULT_IMAGE_KEY {
-        assets["large_image"] = json!(format!("{IMAGE_BASE}{}.gif", status_image(details)));
+        assets["large_image"] = json!(format!("{IMAGE_BASE}{}{IMAGE_SUFFIX}", status_image(details)));
     } else if !image_key.is_empty() {
         assets["large_image"] = json!(image_key);
     }
@@ -333,13 +335,13 @@ mod tests {
         for d in ALLOWED_DETAILS {
             let a = build_activity(d, 1, None, DEFAULT_IMAGE_KEY, None).unwrap();
             let url = a["assets"]["large_image"].as_str().unwrap();
-            assert!(url.starts_with(IMAGE_BASE) && url.ends_with(".gif"), "{url}");
-            let name = &url[IMAGE_BASE.len()..url.len() - 4];
+            assert!(url.starts_with(IMAGE_BASE) && url.ends_with(IMAGE_SUFFIX), "{url}");
+            let name = &url[IMAGE_BASE.len()..url.len() - IMAGE_SUFFIX.len()];
             assert!(name.bytes().all(|b| b.is_ascii_lowercase()), "{name}");
         }
         let img = |d| build_activity(d, 1, None, DEFAULT_IMAGE_KEY, None).unwrap()["assets"]["large_image"].clone();
-        assert_eq!(img("Waiting for you"), format!("{IMAGE_BASE}waiting.gif"));
-        assert_eq!(img("Working"), format!("{IMAGE_BASE}tools.gif"));
+        assert_eq!(img("Waiting for you"), format!("{IMAGE_BASE}waiting{IMAGE_SUFFIX}"));
+        assert_eq!(img("Working"), format!("{IMAGE_BASE}tools{IMAGE_SUFFIX}"));
     }
 
     #[test]
