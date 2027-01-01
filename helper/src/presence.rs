@@ -57,7 +57,7 @@ pub const DEFAULT_IMAGE_KEY: &str = "mascot_pixel";
 /// GitHub ignores a query string, so a link to `main` can keep showing old images. After changing
 /// them, push first and then put that commit here.
 const IMAGE_BASE: &str =
-    "https://raw.githubusercontent.com/halilekc6/crowned/e5a4865a3c1b4085191109c98b904e774b15aa36/assets/presence/";
+    "https://raw.githubusercontent.com/halilekc6/crowned/a645eb8cf464587960287e974ed1643dfd87dd70/assets/presence/";
 pub const IMAGE_SUFFIX: &str = ".gif";
 
 /// Fixed image file per allowed `details`.

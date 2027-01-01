@@ -31,7 +31,7 @@ fn handshake_then_set_activity() {
     // The default crowned key gets the animated robot for this status.
     assert_eq!(
         a["assets"]["large_image"],
-        "https://raw.githubusercontent.com/halilekc6/crowned/e5a4865a3c1b4085191109c98b904e774b15aa36/assets/presence/tools.gif"
+        "https://raw.githubusercontent.com/halilekc6/crowned/a645eb8cf464587960287e974ed1643dfd87dd70/assets/presence/tools.gif"
     );
 }
 

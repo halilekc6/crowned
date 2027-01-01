@@ -8,5 +8,7 @@ export RUSTFLAGS="--remap-path-prefix=$ROOT=/crowned --remap-path-prefix=$CARGO_
 cd "$ROOT/helper"
 cargo build --release
 mkdir -p ../dist/darwin-arm64
-cp target/release/crowned-helper ../dist/darwin-arm64/crowned-helper
+# A new file, moved into place: macOS kills a binary that was overwritten while it was running.
+cp target/release/crowned-helper ../dist/darwin-arm64/crowned-helper.new
+mv -f ../dist/darwin-arm64/crowned-helper.new ../dist/darwin-arm64/crowned-helper
 echo "built: dist/darwin-arm64/crowned-helper"
